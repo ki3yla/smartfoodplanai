@@ -1,0 +1,314 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Hardened Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(ownerId) {
+      return isVerifiedUser() && ownerId == request.auth.uid;
+    }
+
+    function isValidDateStr(d) {
+      return d is string && d.size() == 10 && d.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isOptionalStr(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    // --- Entity Validation Blueprints ---
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+        'ownerId', 'email', 'displayName', 'shopName',
+        'businessType', 'locationCity', 'targetMarginPct', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerId', 'email', 'displayName', 'shopName',
+        'businessType', 'locationCity', 'phone', 'targetMarginPct', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.ownerId)
+      && data.ownerId == request.auth.uid
+      && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+      && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+      && data.shopName is string && data.shopName.size() >= 1 && data.shopName.size() <= 100
+      && data.businessType in ['gerai', 'home-based', 'katering']
+      && data.locationCity is string && data.locationCity.size() >= 2 && data.locationCity.size() <= 80
+      && isOptionalStr(data, 'phone', 30)
+      && data.targetMarginPct is number && data.targetMarginPct >= 0 && data.targetMarginPct <= 95
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidMenuItem(data) {
+      return data.keys().hasAll([
+        'ownerId', 'name', 'category', 'sellingPrice',
+        'yieldServings', 'costPerServing', 'ingredients', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerId', 'name', 'category', 'sellingPrice',
+        'yieldServings', 'costPerServing', 'ingredients', 'imageUrl', 'aiTip', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.ownerId)
+      && data.ownerId == request.auth.uid
+      && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+      && data.category in ['nasi', 'lauk', 'kuih', 'minuman', 'katering', 'lain']
+      && data.sellingPrice is number && data.sellingPrice >= 0 && data.sellingPrice <= 100000
+      && data.yieldServings is number && data.yieldServings >= 1 && data.yieldServings <= 10000
+      && data.costPerServing is number && data.costPerServing >= 0 && data.costPerServing <= 100000
+      && data.ingredients is list && data.ingredients.size() <= 25
+      && (data.ingredients.size() == 0 || data.ingredients[0] is map)
+      && isOptionalStr(data, 'imageUrl', 260)
+      && isOptionalStr(data, 'aiTip', 800)
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidInventoryItem(data) {
+      return data.keys().hasAll([
+        'ownerId', 'name', 'category', 'unit', 'stockQty',
+        'reorderLevel', 'unitPrice', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerId', 'name', 'category', 'unit', 'stockQty',
+        'reorderLevel', 'unitPrice', 'expiryDate', 'supplierName', 'supplierPhone',
+        'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.ownerId)
+      && data.ownerId == request.auth.uid
+      && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+      && data.category in ['basah', 'kering', 'rempah', 'bungkusan']
+      && data.unit in ['kg', 'g', 'liter', 'ml', 'biji', 'pek', 'ikat', 'botol', 'ekor']
+      && data.stockQty is number && data.stockQty >= 0 && data.stockQty <= 1000000
+      && data.reorderLevel is number && data.reorderLevel >= 0 && data.reorderLevel <= 1000000
+      && data.unitPrice is number && data.unitPrice >= 0 && data.unitPrice <= 100000
+      && (!('expiryDate' in data) || (data.expiryDate is string && data.expiryDate.size() <= 10 && data.expiryDate.matches('^$|^[0-9]{4}-[0-9]{2}-[0-9]{2}$')))
+      && isOptionalStr(data, 'supplierName', 100)
+      && isOptionalStr(data, 'supplierPhone', 30)
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidDailyLog(data) {
+      return data.keys().hasAll([
+        'ownerId', 'date', 'menuId', 'menuName', 'cookedQty', 'soldQty', 'wasteQty',
+        'unitCost', 'unitPrice', 'revenue', 'totalCost', 'profit', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerId', 'date', 'menuId', 'menuName', 'cookedQty', 'soldQty', 'wasteQty',
+        'unitCost', 'unitPrice', 'revenue', 'totalCost', 'profit', 'weatherNote', 'calendarTag',
+        'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.ownerId)
+      && data.ownerId == request.auth.uid
+      && isValidDateStr(data.date)
+      && isValidId(data.menuId)
+      && data.menuName is string && data.menuName.size() >= 1 && data.menuName.size() <= 100
+      && data.cookedQty is number && data.cookedQty >= 0 && data.cookedQty <= 100000
+      && data.soldQty is number && data.soldQty >= 0 && data.soldQty <= 100000
+      && data.wasteQty is number && data.wasteQty >= 0 && data.wasteQty <= 100000
+      && (data.soldQty + data.wasteQty) <= data.cookedQty
+      && data.unitCost is number && data.unitCost >= 0 && data.unitCost <= 100000
+      && data.unitPrice is number && data.unitPrice >= 0 && data.unitPrice <= 100000
+      && data.revenue is number && data.revenue >= 0 && data.revenue <= 10000000
+      && data.totalCost is number && data.totalCost >= 0 && data.totalCost <= 10000000
+      && data.profit is number && data.profit >= -10000000 && data.profit <= 10000000
+      && isOptionalStr(data, 'weatherNote', 120)
+      && isOptionalStr(data, 'calendarTag', 80)
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidAiForecast(data) {
+      return data.keys().hasAll([
+        'ownerId', 'date', 'locationCity', 'weatherSummary',
+        'calendarContext', 'recommendations', 'summaryNote', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerId', 'date', 'locationCity', 'weatherSummary',
+        'calendarContext', 'recommendations', 'summaryNote', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.ownerId)
+      && data.ownerId == request.auth.uid
+      && isValidDateStr(data.date)
+      && data.locationCity is string && data.locationCity.size() >= 1 && data.locationCity.size() <= 80
+      && data.weatherSummary is string && data.weatherSummary.size() >= 1 && data.weatherSummary.size() <= 200
+      && data.calendarContext is string && data.calendarContext.size() >= 1 && data.calendarContext.size() <= 200
+      && data.recommendations is list && data.recommendations.size() <= 15
+      && (data.recommendations.size() == 0 || data.recommendations[0] is map)
+      && data.summaryNote is string && data.summaryNote.size() <= 1200
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidChatMessage(data) {
+      return data.keys().hasAll(['ownerId', 'role', 'content', 'createdAt'])
+      && data.keys().hasOnly(['ownerId', 'role', 'content', 'whatsappDraft', 'createdAt'])
+      && isValidId(data.ownerId)
+      && data.ownerId == request.auth.uid
+      && data.role in ['user', 'assistant']
+      && data.content is string && data.content.size() >= 1 && data.content.size() <= 4000
+      && isOptionalStr(data, 'whatsappDraft', 2000)
+      && data.createdAt is timestamp;
+    }
+
+    // --- Collection Match Blocks ---
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && userId == request.auth.uid
+        && isValidUserProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && userId == request.auth.uid
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'email', 'displayName', 'shopName', 'businessType',
+          'locationCity', 'phone', 'targetMarginPct', 'updatedAt'
+        ]);
+      allow delete: if isValidId(userId) && isOwner(userId);
+    }
+
+    match /menus/{menuId} {
+      allow get: if isValidId(menuId) && isOwner(existing().ownerId);
+      allow list: if isVerifiedUser() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(menuId)
+        && isValidMenuItem(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(menuId)
+        && isValidMenuItem(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'category', 'sellingPrice', 'yieldServings',
+            'costPerServing', 'ingredients', 'imageUrl', 'aiTip', 'updatedAt'
+          ])
+        );
+      allow delete: if isValidId(menuId) && isOwner(existing().ownerId);
+    }
+
+    match /inventory/{itemId} {
+      allow get: if isValidId(itemId) && isOwner(existing().ownerId);
+      allow list: if isVerifiedUser() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(itemId)
+        && isValidInventoryItem(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(itemId)
+        && isValidInventoryItem(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'category', 'unit', 'stockQty', 'reorderLevel',
+            'unitPrice', 'expiryDate', 'supplierName', 'supplierPhone', 'updatedAt'
+          ])
+        );
+      allow delete: if isValidId(itemId) && isOwner(existing().ownerId);
+    }
+
+    match /dailyLogs/{logId} {
+      allow get: if isValidId(logId) && isOwner(existing().ownerId);
+      allow list: if isVerifiedUser() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(logId)
+        && isValidDailyLog(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/menus/$(incoming().menuId))
+        && get(/databases/$(database)/documents/menus/$(incoming().menuId)).data.ownerId == request.auth.uid;
+      allow update: if isVerifiedUser()
+        && isValidId(logId)
+        && isValidDailyLog(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().menuId == existing().menuId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'date', 'menuName', 'cookedQty', 'soldQty', 'wasteQty',
+            'unitCost', 'unitPrice', 'revenue', 'totalCost', 'profit',
+            'weatherNote', 'calendarTag', 'updatedAt'
+          ])
+        );
+      allow delete: if isValidId(logId) && isOwner(existing().ownerId);
+    }
+
+    match /aiForecasts/{forecastId} {
+      allow get: if isValidId(forecastId) && isOwner(existing().ownerId);
+      allow list: if isVerifiedUser() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(forecastId)
+        && isValidAiForecast(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(forecastId)
+        && isValidAiForecast(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'date', 'locationCity', 'weatherSummary', 'calendarContext',
+            'recommendations', 'summaryNote', 'updatedAt'
+          ])
+        );
+      allow delete: if isValidId(forecastId) && isOwner(existing().ownerId);
+    }
+
+    match /chatMessages/{messageId} {
+      allow get: if isValidId(messageId) && isOwner(existing().ownerId);
+      allow list: if isVerifiedUser() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(messageId)
+        && isValidChatMessage(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(messageId) && isOwner(existing().ownerId);
+    }
+  }
+}

@@ -1,0 +1,196 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Shop profile and owner settings for a Malaysian small-scale food producer.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 160 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "shopName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "businessType": { "type": "string", "enum": ["gerai", "home-based", "katering"] },
+        "locationCity": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "targetMarginPct": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "email",
+        "displayName",
+        "shopName",
+        "businessType",
+        "locationCity",
+        "targetMarginPct",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MenuItem": {
+      "title": "MenuItem",
+      "description": "Food menu item with embedded recipe ingredient costings.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "category": { "type": "string", "enum": ["nasi", "lauk", "kuih", "minuman", "katering", "lain"] },
+        "sellingPrice": { "type": "number" },
+        "yieldServings": { "type": "number" },
+        "costPerServing": { "type": "number" },
+        "ingredients": { "type": "array", "description": "Bounded list (<= 25) of ingredient recipe lines." },
+        "imageUrl": { "type": "string", "maxLength": 260 },
+        "aiTip": { "type": "string", "maxLength": 800 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "category",
+        "sellingPrice",
+        "yieldServings",
+        "costPerServing",
+        "ingredients",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "InventoryItem": {
+      "title": "InventoryItem",
+      "description": "Kitchen raw material inventory record with expiry date and supplier info.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "category": { "type": "string", "enum": ["basah", "kering", "rempah", "bungkusan"] },
+        "unit": { "type": "string", "enum": ["kg", "g", "liter", "ml", "biji", "pek", "ikat", "botol", "ekor"] },
+        "stockQty": { "type": "number" },
+        "reorderLevel": { "type": "number" },
+        "unitPrice": { "type": "number" },
+        "expiryDate": { "type": "string", "maxLength": 10, "pattern": "^$|^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "supplierName": { "type": "string", "maxLength": 100 },
+        "supplierPhone": { "type": "string", "maxLength": 30 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "category",
+        "unit",
+        "stockQty",
+        "reorderLevel",
+        "unitPrice",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DailyLog": {
+      "title": "DailyLog",
+      "description": "Daily food production, sales, waste, and profit/loss entry.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "menuId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "menuName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "cookedQty": { "type": "number" },
+        "soldQty": { "type": "number" },
+        "wasteQty": { "type": "number" },
+        "unitCost": { "type": "number" },
+        "unitPrice": { "type": "number" },
+        "revenue": { "type": "number" },
+        "totalCost": { "type": "number" },
+        "profit": { "type": "number" },
+        "weatherNote": { "type": "string", "maxLength": 120 },
+        "calendarTag": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "date",
+        "menuId",
+        "menuName",
+        "cookedQty",
+        "soldQty",
+        "wasteQty",
+        "unitCost",
+        "unitPrice",
+        "revenue",
+        "totalCost",
+        "profit",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AiForecast": {
+      "title": "AiForecast",
+      "description": "AI daily production plan generated from weather, Malaysian calendar, and historical logs.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "locationCity": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "weatherSummary": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "calendarContext": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "recommendations": { "type": "array", "description": "Bounded list (<= 15) of menu cook recommendations." },
+        "summaryNote": { "type": "string", "maxLength": 1200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "date",
+        "locationCity",
+        "weatherSummary",
+        "calendarContext",
+        "recommendations",
+        "summaryNote",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Smart AI Copilot conversation message with optional WhatsApp supplier draft.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "role": { "type": "string", "enum": ["user", "assistant"] },
+        "content": { "type": "string", "minLength": 1, "maxLength": 4000 },
+        "whatsappDraft": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "role", "content", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private shop profile and owner PII, restricted strictly to ownerId == request.auth.uid."
+    },
+    "/menus/{menuId}": {
+      "schema": { "$ref": "#/entities/MenuItem" },
+      "description": "User-owned menu items and recipe costing lines."
+    },
+    "/inventory/{itemId}": {
+      "schema": { "$ref": "#/entities/InventoryItem" },
+      "description": "User-owned kitchen raw materials inventory."
+    },
+    "/dailyLogs/{logId}": {
+      "schema": { "$ref": "#/entities/DailyLog" },
+      "description": "User-owned daily production, sales, waste, and profit/loss logs."
+    },
+    "/aiForecasts/{forecastId}": {
+      "schema": { "$ref": "#/entities/AiForecast" },
+      "description": "User-owned saved AI production plans."
+    },
+    "/chatMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "User-owned Smart FoodPlan AI chat history."
+    }
+  }
+}

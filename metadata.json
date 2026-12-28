@@ -1,0 +1,6 @@
+{
+  "name": "Smart FoodPlan",
+  "description": "Aplikasi perancangan pengeluaran makanan kos rendah berasaskan AI untuk peniaga kecil di Malaysia. Ramal jumlah masakan, kira kos resipi, pantau stok dapur, dan jaga untung harian.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
