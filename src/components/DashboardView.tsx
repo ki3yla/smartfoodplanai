@@ -256,8 +256,8 @@ export function DashboardView({
         </div>
       </section>
 
-      {/* 4-column KPI strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      {/* KPI cards: 1-column vertical stack on mobile, 2 on tablet, 4 on desktop */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4">
         <div className="bg-white border border-[#E2E8F0] rounded-2xl p-5 space-y-1">
           <p className="text-xs font-medium text-slate-500">{tr('Jumlah Duit Masuk', 'Total Revenue')}</p>
           <p className="text-2xl font-bold font-mono tabular-nums text-[#1C1917]">

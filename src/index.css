@@ -27,6 +27,17 @@
 }
 
 @layer utilities {
+  @keyframes heroCardIn {
+    from {
+      opacity: 0;
+      transform: translateY(12px) scale(0.99);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+
   @keyframes heroFadeUp {
     from {
       opacity: 0;
@@ -41,38 +52,41 @@
   @keyframes heroPhoneRise {
     from {
       opacity: 0;
-      transform: rotate(-8deg) translateY(56px);
+      transform: perspective(1200px) rotateX(8deg) rotateY(-12deg) rotateZ(-8deg) translateY(58px);
     }
     to {
       opacity: 1;
-      transform: rotate(-5deg) translateY(24px);
+      transform: perspective(1200px) rotateX(2deg) rotateY(-6deg) rotateZ(-5deg) translateY(24px);
     }
   }
 
   @keyframes heroPhoneFloat {
     0%, 100% {
-      transform: rotate(-5deg) translateY(24px);
+      transform: perspective(1200px) rotateX(2deg) rotateY(-6deg) rotateZ(-5deg) translateY(24px);
     }
-    50% {
-      transform: rotate(-4deg) translateY(14px);
+    33% {
+      transform: perspective(1200px) rotateX(5deg) rotateY(4deg) rotateZ(-3.5deg) translateY(14px);
+    }
+    66% {
+      transform: perspective(1200px) rotateX(-2deg) rotateY(7deg) rotateZ(-4.5deg) translateY(19px);
     }
   }
 
   @keyframes heroRingPulse {
     0%, 100% {
-      opacity: 0.45;
+      opacity: 0.4;
       transform: translate(-50%, 0) scale(1);
     }
     50% {
-      opacity: 0.9;
+      opacity: 0.88;
       transform: translate(-50%, 0) scale(1.06);
     }
   }
 
   @keyframes heroBarGrow {
     0% {
-      transform: scaleY(0.12);
-      opacity: 0.4;
+      transform: scaleY(0);
+      opacity: 0.2;
     }
     100% {
       transform: scaleY(1);
@@ -85,16 +99,29 @@
       transform: scaleY(1);
     }
     50% {
-      transform: scaleY(0.84);
+      transform: scaleY(0.86);
     }
   }
 
   @keyframes heroGlowDrift {
     0%, 100% {
+      opacity: 0.72;
       transform: translate(0, 0) scale(1);
     }
     50% {
-      transform: translate(24px, -18px) scale(1.08);
+      opacity: 1;
+      transform: translate(26px, -20px) scale(1.12);
+    }
+  }
+
+  @keyframes heroGlowDriftAlt {
+    0%, 100% {
+      opacity: 0.65;
+      transform: translate(0, 0) scale(1);
+    }
+    50% {
+      opacity: 0.95;
+      transform: translate(-22px, -16px) scale(1.14);
     }
   }
 
@@ -128,29 +155,85 @@
     }
   }
 
+  @keyframes heroIngredientIn {
+    from {
+      opacity: 0;
+      transform: scale(0.75);
+    }
+    to {
+      opacity: 1;
+      transform: scale(1);
+    }
+  }
+
+  @keyframes heroFloatLeaf {
+    0%, 100% {
+      transform: translate3d(0, 0, 0) rotate(-8deg);
+    }
+    50% {
+      transform: translate3d(6px, -14px, 0) rotate(5deg);
+    }
+  }
+
+  @keyframes heroFloatChili {
+    0%, 100% {
+      transform: translate3d(0, 0, 0) rotate(10deg);
+    }
+    50% {
+      transform: translate3d(-8px, -12px, 0) rotate(-4deg);
+    }
+  }
+
+  @keyframes heroFloatGrain {
+    0%, 100% {
+      transform: translate3d(0, 0, 0) rotate(-5deg);
+    }
+    50% {
+      transform: translate3d(7px, -11px, 0) rotate(7deg);
+    }
+  }
+
+  @keyframes heroFloatLime {
+    0%, 100% {
+      transform: translate3d(0, 0, 0) rotate(6deg);
+    }
+    50% {
+      transform: translate3d(-6px, -15px, 0) rotate(-8deg);
+    }
+  }
+
+  .animate-hero-card-in {
+    animation: heroCardIn 0.75s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
   .animate-hero-fade-up {
-    animation: heroFadeUp 0.7s cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: heroFadeUp 0.75s cubic-bezier(0.22, 1, 0.36, 1) both;
   }
 
   .animate-hero-phone {
+    transform-style: preserve-3d;
     animation:
-      heroPhoneRise 0.85s cubic-bezier(0.22, 1, 0.36, 1) 0.18s both,
-      heroPhoneFloat 6s ease-in-out 1.05s infinite;
+      heroPhoneRise 0.95s cubic-bezier(0.22, 1, 0.36, 1) 0.16s both,
+      heroPhoneFloat 7.5s ease-in-out 1.15s infinite;
   }
 
   .animate-hero-ring {
-    animation: heroRingPulse 5.5s ease-in-out infinite;
+    animation: heroRingPulse 5.8s ease-in-out infinite;
   }
 
   .animate-hero-bar {
     transform-origin: bottom;
     animation:
-      heroBarGrow 0.75s cubic-bezier(0.22, 1, 0.36, 1) both,
-      heroBarWave 3.6s ease-in-out infinite;
+      heroBarGrow 0.9s cubic-bezier(0.22, 1, 0.36, 1) both,
+      heroBarWave 4s ease-in-out infinite;
   }
 
   .animate-hero-glow {
-    animation: heroGlowDrift 10s ease-in-out infinite;
+    animation: heroGlowDrift 9.5s ease-in-out infinite;
+  }
+
+  .animate-hero-glow-alt {
+    animation: heroGlowDriftAlt 11s ease-in-out infinite;
   }
 
   .animate-hero-spin-slow {
@@ -164,6 +247,50 @@
   .animate-hero-gradient {
     background-size: 200% 200%;
     animation: heroShimmer 6s ease infinite;
+  }
+
+  .animate-ingredient-leaf {
+    animation:
+      heroIngredientIn 0.8s cubic-bezier(0.22, 1, 0.36, 1) 0.45s both,
+      heroFloatLeaf 8.2s ease-in-out 1.25s infinite;
+  }
+
+  .animate-ingredient-chili {
+    animation:
+      heroIngredientIn 0.8s cubic-bezier(0.22, 1, 0.36, 1) 0.6s both,
+      heroFloatChili 9.4s ease-in-out 1.4s infinite;
+  }
+
+  .animate-ingredient-grain {
+    animation:
+      heroIngredientIn 0.8s cubic-bezier(0.22, 1, 0.36, 1) 0.72s both,
+      heroFloatGrain 7.8s ease-in-out 1.5s infinite;
+  }
+
+  .animate-ingredient-lime {
+    animation:
+      heroIngredientIn 0.8s cubic-bezier(0.22, 1, 0.36, 1) 0.85s both,
+      heroFloatLime 10.2s ease-in-out 1.65s infinite;
+  }
+
+  .pt-safe {
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+
+  .pb-safe {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  .pb-safe-nav {
+    padding-bottom: calc(0.45rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  .pb-safe-main {
+    padding-bottom: calc(6rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  .bottom-safe-fab {
+    bottom: calc(5.25rem + env(safe-area-inset-bottom, 0px));
   }
 }
 

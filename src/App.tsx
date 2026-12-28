@@ -64,11 +64,11 @@ export default function App() {
   const { lang, tr } = useLanguage();
 
   const navItems: Array<{ id: AppTab; label: string; shortLabel: string; icon: typeof LayoutDashboard }> = [
-    { id: 'ringkasan', label: tr('Ringkasan', 'Overview'), shortLabel: tr('Ringkasan', 'Home'), icon: LayoutDashboard },
-    { id: 'perancang', label: tr('Perancang AI', 'AI Planner'), shortLabel: tr('Ramalan', 'Planner'), icon: Sparkles },
-    { id: 'menu', label: tr('Menu & Resipi', 'Menus & Recipes'), shortLabel: tr('Menu', 'Menu'), icon: BookOpen },
+    { id: 'ringkasan', label: tr('Ringkasan', 'Overview'), shortLabel: 'Home', icon: LayoutDashboard },
+    { id: 'perancang', label: tr('Perancang AI', 'AI Planner'), shortLabel: tr('Ramalan AI', 'AI Plan'), icon: Sparkles },
     { id: 'stok', label: tr('Stok Dapur', 'Kitchen Stock'), shortLabel: tr('Stok', 'Stock'), icon: Package },
-    { id: 'pembantu', label: tr('Pembantu AI', 'AI Assistant'), shortLabel: tr('AI', 'AI'), icon: MessageSquare },
+    { id: 'menu', label: tr('Menu & Resipi', 'Menus & Recipes'), shortLabel: 'Menu', icon: BookOpen },
+    { id: 'pembantu', label: tr('Pembantu AI', 'AI Assistant'), shortLabel: 'Copilot', icon: MessageSquare },
     { id: 'profil', label: tr('Profil Kedai', 'Shop Profile'), shortLabel: tr('Profil', 'Shop'), icon: Store },
   ];
   const mobileBottomItems = navItems.slice(0, 5);
@@ -560,30 +560,32 @@ export default function App() {
 
       {/* Main Content */}
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="sticky top-0 z-20 h-16 bg-white/95 backdrop-blur-sm border-b border-[#E2E8F0] px-4 sm:px-8 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
-            <button
-              onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden p-2 -ml-2 text-slate-600 hover:text-[#1C1917] cursor-pointer"
-              aria-label={tr('Buka menu', 'Open menu')}
-            >
-              <Menu className="w-5 h-5" />
-            </button>
-            <div className="text-sm text-slate-500 truncate">
-              <span className="hidden sm:inline">{profile.shopName} / </span>
-              <span className="font-semibold text-[#1C1917]">{activeNav.label}</span>
+        <header className="sticky top-0 z-20 pt-safe bg-white/95 backdrop-blur-sm border-b border-[#E2E8F0]">
+          <div className="h-16 px-4 sm:px-8 flex items-center justify-between gap-4">
+            <div className="flex items-center gap-3 min-w-0">
+              <button
+                onClick={() => setMobileMenuOpen(true)}
+                className="lg:hidden p-2 -ml-2 text-slate-600 hover:text-[#1C1917] cursor-pointer"
+                aria-label={tr('Buka menu', 'Open menu')}
+              >
+                <Menu className="w-5 h-5" />
+              </button>
+              <div className="text-sm text-slate-500 truncate">
+                <span className="hidden sm:inline">{profile.shopName} / </span>
+                <span className="font-semibold text-[#1C1917]">{activeNav.label}</span>
+              </div>
             </div>
-          </div>
 
-          <button
-            onClick={() => setActiveTab('perancang')}
-            className="px-4 py-2 text-xs font-semibold bg-gradient-to-r from-[#16A34A] to-[#F97316] text-white rounded-full hover:opacity-95 transition-opacity cursor-pointer whitespace-nowrap shrink-0"
-          >
-            {tr('Rancang Hari Ini', 'Plan Today')}
-          </button>
+            <button
+              onClick={() => setActiveTab('perancang')}
+              className="px-4 py-2 text-xs font-semibold bg-gradient-to-r from-[#16A34A] to-[#F97316] text-white rounded-full hover:opacity-95 transition-opacity cursor-pointer whitespace-nowrap shrink-0"
+            >
+              {tr('Rancang Hari Ini', 'Plan Today')}
+            </button>
+          </div>
         </header>
 
-        <main className="flex-1 p-4 sm:p-8 pb-24 lg:pb-8 max-w-[1200px] w-full mx-auto">
+        <main className="flex-1 p-4 sm:p-8 pb-safe-main lg:pb-8 max-w-[1200px] w-full mx-auto">
           {activeTab === 'ringkasan' && (
             <DashboardView
               profile={profile}
@@ -709,10 +711,10 @@ export default function App() {
         </main>
       </div>
 
-      {/* Mobile Dark Bottom Bar (#1C1917) */}
+      {/* Mobile Dark Bottom Bar (#1C1917) with safe-area home indicator spacing */}
       <nav
         aria-label={tr('Navigasi utama', 'Primary navigation')}
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-30 bg-[#1C1917] border-t border-white/10 px-2 py-1.5 flex items-center justify-around"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-30 bg-[#1C1917]/98 backdrop-blur-md border-t border-white/10 px-1.5 pt-2 pb-safe-nav flex items-center justify-around"
       >
         {mobileBottomItems.map((item) => {
           const Icon = item.icon;
@@ -721,12 +723,12 @@ export default function App() {
             <button
               key={item.id}
               onClick={() => setActiveTab(item.id)}
-              className={`flex flex-col items-center justify-center gap-0.5 px-3 py-1.5 rounded-full text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`flex-1 flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-2xl text-[10px] font-medium transition-colors cursor-pointer whitespace-nowrap min-w-0 ${
                 active ? 'text-[#4ADE80]' : 'text-stone-400 hover:text-white'
               }`}
             >
-              <Icon className="w-4 h-4 shrink-0" />
-              <span>{item.shortLabel}</span>
+              <Icon className="w-[18px] h-[18px] shrink-0" />
+              <span className="truncate">{item.shortLabel}</span>
             </button>
           );
         })}

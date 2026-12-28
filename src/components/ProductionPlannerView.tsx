@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { CloudRain, CalendarDays, RefreshCw, Sparkles, CheckCircle2, Trash2 } from 'lucide-react';
+import { CloudRain, CalendarDays, RefreshCw, Sparkles, CheckCircle2, Trash2, Plus } from 'lucide-react';
 import { useLanguage } from '../lib/i18n';
 import { formatRM, formatShortDate, todayISO } from '../lib/malaysia';
 import type {
@@ -349,8 +349,9 @@ export function ProductionPlannerView({
 
       <div className="grid lg:grid-cols-12 gap-6 items-start">
         <form
+          id="log-jualan-form"
           onSubmit={(e) => void handleLogSubmit(e)}
-          className="lg:col-span-5 bg-white border border-[#E2E8F0] rounded-2xl p-6 space-y-4"
+          className="lg:col-span-5 bg-white border border-[#E2E8F0] rounded-2xl p-6 space-y-4 scroll-mt-24"
         >
           <div className="space-y-1">
             <h3 className="text-base font-semibold text-[#1C1917]">
@@ -479,7 +480,49 @@ export function ProductionPlannerView({
               {tr('Sejarah Jualan & Lebihan Terkini', 'Recent Sales & Leftovers')}
             </h3>
           </div>
-          <div className="overflow-x-auto">
+          {/* Mobile List Cards */}
+          <div className="md:hidden divide-y divide-slate-100">
+            {logs.length === 0 ? (
+              <p className="px-5 py-8 text-center text-sm text-slate-500">
+                {tr('Belum ada rekod jualan harian.', 'No daily sales logs yet.')}
+              </p>
+            ) : (
+              logs.slice(0, 12).map((log) => (
+                <div key={log.id} className="px-5 py-3.5 flex items-start justify-between gap-3">
+                  <div className="min-w-0 space-y-0.5">
+                    <p className="font-semibold text-sm text-[#1C1917] truncate">{log.menuName}</p>
+                    <p className="text-xs text-slate-500 font-mono tabular-nums">
+                      {formatShortDate(log.date, lang)} · {log.cookedQty}/{log.soldQty}/
+                      <span className={log.wasteQty >= 10 ? 'text-red-700 font-semibold' : ''}>
+                        {log.wasteQty}
+                      </span>
+                    </p>
+                    {log.weatherNote && (
+                      <p className="text-[11px] text-slate-500">{log.weatherNote}</p>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span
+                      className={`font-mono text-xs font-semibold tabular-nums ${
+                        log.profit < 0 ? 'text-red-700' : 'text-[#15803D]'
+                      }`}
+                    >
+                      {formatRM(log.profit)}
+                    </span>
+                    <button
+                      onClick={() => void onDeleteLog(log.id)}
+                      className="p-1.5 text-slate-400 hover:text-red-600 cursor-pointer"
+                      aria-label={tr('Padam rekod', 'Delete log')}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+          {/* Desktop Table */}
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-xs text-slate-600">
                 <tr>
@@ -541,6 +584,18 @@ export function ProductionPlannerView({
           </div>
         </div>
       </div>
+
+      {/* Mobile Floating Action Button (+ Rekod Masakan) */}
+      <button
+        type="button"
+        onClick={() => {
+          document.getElementById('log-jualan-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }}
+        aria-label={tr('Rekod Masakan', 'Log Production')}
+        className="lg:hidden fixed right-4 bottom-safe-fab z-20 w-14 h-14 rounded-full bg-gradient-to-r from-[#16A34A] to-[#F97316] text-white shadow-[0_14px_30px_-8px_rgba(22,163,74,0.55)] flex items-center justify-center active:scale-95 transition-transform cursor-pointer"
+      >
+        <Plus className="w-6 h-6" />
+      </button>
     </div>
   );
 }

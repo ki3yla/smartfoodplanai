@@ -1,5 +1,5 @@
-import { useState, type FormEvent } from 'react';
-import { Plus, Trash2, Edit3, Copy, Check, AlertTriangle, X } from 'lucide-react';
+import { useRef, useState, type FormEvent } from 'react';
+import { Plus, Trash2, Edit3, Copy, Check, AlertTriangle, X, RefreshCw } from 'lucide-react';
 import { useLanguage } from '../lib/i18n';
 import {
   buildWhatsappRestockMessage,
@@ -33,6 +33,8 @@ export function InventoryView({
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [copiedWa, setCopiedWa] = useState(false);
+  const [swipedId, setSwipedId] = useState<string | null>(null);
+  const touchStartX = useRef<number | null>(null);
 
   const [name, setName] = useState('');
   const [category, setCategory] = useState<InventoryCategory>('basah');
@@ -142,6 +144,25 @@ export function InventoryView({
     await navigator.clipboard.writeText(msg);
     setCopiedWa(true);
     window.setTimeout(() => setCopiedWa(false), 2400);
+  }
+
+  async function handleQuickRestock(it: InventoryItem) {
+    const bump = Math.max(1, Math.ceil(it.reorderLevel));
+    await onSaveItem(
+      {
+        name: it.name,
+        category: it.category,
+        unit: it.unit,
+        stockQty: Number((it.stockQty + bump).toFixed(2)),
+        reorderLevel: it.reorderLevel,
+        unitPrice: it.unitPrice,
+        expiryDate: it.expiryDate || '',
+        supplierName: it.supplierName || '',
+        supplierPhone: it.supplierPhone || '',
+      },
+      it.id,
+    );
+    setSwipedId(null);
   }
 
   return (
@@ -391,7 +412,109 @@ export function InventoryView({
         />
       </div>
 
-      <div className="bg-white border border-[#E2E8F0] rounded-2xl overflow-hidden">
+      {/* Mobile Swipeable List Cards (swipe left to reveal Edit / +Restock) */}
+      <div className="md:hidden space-y-3">
+        {filtered.length === 0 ? (
+          <div className="bg-white border border-[#E2E8F0] rounded-2xl px-5 py-10 text-center text-sm text-slate-500">
+            {tr(
+              'Tiada rekod bahan mentah ditemui. Tekan butang + untuk tambah stok dapur.',
+              'No ingredients found. Tap the + button to add kitchen stock.',
+            )}
+          </div>
+        ) : (
+          filtered.map((it) => {
+            const isLow = it.stockQty <= it.reorderLevel;
+            const expDays = daysUntil(it.expiryDate);
+            const isExpiring = expDays !== null && expDays <= 4;
+            const isOpen = swipedId === it.id;
+
+            return (
+              <div
+                key={it.id}
+                className="relative overflow-hidden rounded-2xl bg-[#1C1917] border border-[#E2E8F0]"
+              >
+                {/* Revealed Quick Action Buttons on Swipe Left */}
+                <div className="absolute inset-y-0 right-0 flex items-stretch w-[156px]">
+                  <button
+                    type="button"
+                    onClick={() => void handleQuickRestock(it)}
+                    className="flex-1 bg-[#16A34A] text-white flex flex-col items-center justify-center gap-1 text-[11px] font-semibold cursor-pointer"
+                  >
+                    <RefreshCw className="w-4 h-4" />
+                    <span>+Restock</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSwipedId(null);
+                      openEdit(it);
+                    }}
+                    className="flex-1 bg-[#F97316] text-white flex flex-col items-center justify-center gap-1 text-[11px] font-semibold cursor-pointer"
+                  >
+                    <Edit3 className="w-4 h-4" />
+                    <span>{tr('Edit', 'Edit')}</span>
+                  </button>
+                </div>
+
+                {/* Foreground Card */}
+                <div
+                  onTouchStart={(e) => {
+                    touchStartX.current = e.touches[0].clientX;
+                  }}
+                  onTouchEnd={(e) => {
+                    if (touchStartX.current === null) return;
+                    const deltaX = e.changedTouches[0].clientX - touchStartX.current;
+                    touchStartX.current = null;
+                    if (deltaX < -45) {
+                      setSwipedId(it.id);
+                    } else if (deltaX > 35) {
+                      setSwipedId(null);
+                    }
+                  }}
+                  onClick={() => {
+                    if (isOpen) setSwipedId(null);
+                  }}
+                  className={`relative bg-white p-4 transition-transform duration-200 ease-out flex items-start justify-between gap-3 ${
+                    isOpen ? '-translate-x-[156px]' : 'translate-x-0'
+                  }`}
+                >
+                  <div className="min-w-0 space-y-1">
+                    <p className="font-semibold text-[#1C1917] text-sm truncate">{it.name}</p>
+                    <p className="text-xs text-slate-500">
+                      {categoryLabel(it.category)}
+                      {it.supplierName ? ` · ${it.supplierName}` : ''}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs pt-0.5">
+                      <span className={isLow ? 'font-medium text-[#EA580C]' : 'font-medium text-[#15803D]'}>
+                        {isLow ? tr('Stok rendah', 'Low stock') : tr('Mencukupi', 'Healthy')}
+                      </span>
+                      {it.expiryDate && (
+                        <span className={isExpiring ? 'text-red-700 font-medium' : 'text-slate-500'}>
+                          · {formatShortDate(it.expiryDate, lang)}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="text-right shrink-0 space-y-0.5">
+                    <p className="font-mono font-semibold text-sm text-[#1C1917] tabular-nums">
+                      {it.stockQty} {it.unit}
+                    </p>
+                    <p className="font-mono text-xs text-slate-500 tabular-nums">
+                      {formatRM(it.unitPrice)}/{it.unit}
+                    </p>
+                    <p className="text-[10px] text-slate-400 pt-1">
+                      {tr('← Leret', '← Swipe')}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      {/* Desktop Table */}
+      <div className="hidden md:block bg-white border border-[#E2E8F0] rounded-2xl overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-xs text-slate-600">
@@ -490,6 +613,16 @@ export function InventoryView({
           </table>
         </div>
       </div>
+
+      {/* Mobile Floating Action Button (+ Tambah Stok) */}
+      <button
+        type="button"
+        onClick={openNew}
+        aria-label={tr('Tambah Stok', 'Add Stock')}
+        className="md:hidden fixed right-4 bottom-safe-fab z-20 w-14 h-14 rounded-full bg-gradient-to-r from-[#16A34A] to-[#F97316] text-white shadow-[0_14px_30px_-8px_rgba(22,163,74,0.55)] flex items-center justify-center active:scale-95 transition-transform cursor-pointer"
+      >
+        <Plus className="w-6 h-6" />
+      </button>
     </div>
   );
 }

@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   ArrowDown,
   Search,
+  Fingerprint,
 } from 'lucide-react';
 import { useLanguage, type Lang } from '../lib/i18n';
 import { MENU_IMAGES } from '../lib/malaysia';
@@ -33,6 +34,43 @@ const CHART_BARS = [
   { dayMs: 'Aha', dayEn: 'Sun', total: 92, cost: 49 },
 ];
 
+const PREVIEW_MENUS = [
+  { qty: 85, unit: 'pkt', name: 'Nasi Lemak', verbMs: 'Masak', verbEn: 'Cook', nounMs: 'Bungkus Hari Ini', nounEn: 'Packs Today', delta: 18 },
+  { qty: 45, unit: 'pkt', name: 'Nasi Ayam', verbMs: 'Masak', verbEn: 'Cook', nounMs: 'Bungkus Hari Ini', nounEn: 'Packs Today', delta: 12 },
+  { qty: 120, unit: 'pcs', name: 'Karipap', verbMs: 'Goreng', verbEn: 'Fry', nounMs: 'Biji Hari Ini', nounEn: 'Pcs Today', delta: 24 },
+];
+
+function useCountUp(target: number, durationMs = 900): number {
+  const [value, setValue] = useState(0);
+
+  useEffect(() => {
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReduced) {
+      setValue(target);
+      return;
+    }
+
+    let rafId = 0;
+    const start = performance.now();
+
+    const tick = (now: number) => {
+      const progress = Math.min(1, (now - start) / durationMs);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      setValue(Math.round(target * eased));
+      if (progress < 1) {
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [target, durationMs]);
+
+  return value;
+}
+
 export function LandingPage({
   onGoogleSignIn,
   onEmailSignIn,
@@ -50,25 +88,62 @@ export function LandingPage({
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [activeCard, setActiveCard] = useState(0);
-
-  const previewMenus = [
-    { qty: '85 pkt', name: 'Nasi Lemak', headlineMs: 'Masak 85 Bungkus Hari Ini', headlineEn: 'Cook 85 Packs Today', delta: '+18%' },
-    { qty: '45 pkt', name: 'Nasi Ayam', headlineMs: 'Masak 45 Bungkus Hari Ini', headlineEn: 'Cook 45 Packs Today', delta: '+12%' },
-    { qty: '120 pcs', name: 'Karipap', headlineMs: 'Goreng 120 Biji Hari Ini', headlineEn: 'Fry 120 Pcs Today', delta: '+24%' },
-  ];
+  const [biometricNotice, setBiometricNotice] = useState<string | null>(null);
 
   useEffect(() => {
     const id = window.setInterval(() => {
-      setActiveCard((prev) => (prev + 1) % 3);
-    }, 3000);
+      setActiveCard((prev) => (prev + 1) % PREVIEW_MENUS.length);
+    }, 3200);
     return () => window.clearInterval(id);
   }, []);
 
-  const currentPreview = previewMenus[activeCard];
+  const currentPreview = PREVIEW_MENUS[activeCard];
+  const animatedPackCount = useCountUp(currentPreview.qty, 780);
+  const animatedDelta = useCountUp(currentPreview.delta, 780);
+  const animatedProfit = useCountUp(1420, 1250);
 
   function switchMode(next: 'login' | 'register') {
     setMode(next);
+    setBiometricNotice(null);
     onClearFeedback();
+  }
+
+  function handleInputFocus(e: React.FocusEvent<HTMLInputElement>) {
+    window.setTimeout(() => {
+      e.target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 260);
+  }
+
+  async function handleBiometricClick() {
+    setBiometricNotice(null);
+    try {
+      const supported =
+        typeof window !== 'undefined' &&
+        'PublicKeyCredential' in window &&
+        (await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable());
+      if (!supported) {
+        setBiometricNotice(
+          tr(
+            'Peranti atau pelayar ini belum menyokong Face ID / Cap Jari terus. Sila gunakan Emel atau Google.',
+            'This device or browser does not support Face ID / Fingerprint yet. Please use Email or Google.',
+          ),
+        );
+        return;
+      }
+      setBiometricNotice(
+        tr(
+          'Biometrik dikesan pada peranti ini. Log masuk sekali menggunakan Emel atau Google dahulu untuk memautkan akaun kedai anda.',
+          'Biometrics detected on this device. Sign in once with Email or Google first to link your shop account.',
+        ),
+      );
+    } catch {
+      setBiometricNotice(
+        tr(
+          'Pengesahan biometrik tidak tersedia sekarang. Sila log masuk menggunakan Emel atau Google.',
+          'Biometric sign-in is unavailable right now. Please sign in with Email or Google.',
+        ),
+      );
+    }
   }
 
   async function handleSubmit(e: FormEvent) {
@@ -188,30 +263,35 @@ export function LandingPage({
   return (
     <div className="min-h-screen bg-[#ECE8E4] text-[#0F172A]">
       {/* Split Login / Register Showcase */}
-      <section className="relative min-h-screen w-full flex items-center justify-center p-4 sm:p-6 lg:p-10 overflow-hidden bg-[#ECEAE6]">
-        {/* Soft ambient backdrop glow */}
+      {/* Split Login / Register Showcase (Vertical Native Sheet on Mobile, Split Card on Desktop) */}
+      <section className="relative min-h-[100dvh] w-full flex flex-col lg:flex-row lg:items-center lg:justify-center p-0 sm:p-0 lg:p-10 overflow-x-clip bg-[#1C1917] lg:bg-[#ECEAE6]">
+        {/* Soft ambient backdrop glow (desktop only) */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute -top-28 left-1/4 w-[520px] h-[520px] rounded-full bg-[#16A34A]/12 blur-[120px]"
+          className="hidden lg:block pointer-events-none absolute -top-28 left-1/4 w-[520px] h-[520px] rounded-full bg-[#16A34A]/12 blur-[120px]"
         />
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute bottom-0 right-1/4 w-[480px] h-[480px] rounded-full bg-[#F97316]/12 blur-[110px]"
+          className="hidden lg:block pointer-events-none absolute bottom-0 right-1/4 w-[480px] h-[480px] rounded-full bg-[#F97316]/12 blur-[110px]"
         />
 
         {/* Floating Split Card */}
-        <div className="relative z-10 w-full max-w-[1140px] min-h-[670px] bg-[#1C1917] rounded-[32px] shadow-[0_28px_80px_-24px_rgba(28,25,23,0.38)] grid lg:grid-cols-12 overflow-hidden">
-          {/* LEFT: Warm Espresso Charcoal Panel (#1C1917) */}
-          <div className="lg:col-span-6 relative flex flex-col justify-between items-center text-center px-6 sm:px-10 pt-9 pb-0 overflow-hidden min-h-[450px] lg:min-h-full">
-            {/* Soft ambient drifting glows inside dark panel */}
+        <div className="relative z-10 w-full flex-1 lg:flex-none lg:max-w-[1140px] min-h-[100dvh] lg:min-h-[670px] bg-[#1C1917] rounded-none lg:rounded-[32px] lg:shadow-[0_28px_80px_-24px_rgba(28,25,23,0.38)] flex flex-col lg:grid lg:grid-cols-12 overflow-hidden animate-hero-card-in">
+          {/* LEFT / TOP: Warm Espresso Charcoal Header (#1C1917) — ~26-28% height on mobile */}
+          <div className="lg:col-span-6 relative flex flex-col justify-between items-center text-center px-6 sm:px-10 pt-[calc(1.5rem+env(safe-area-inset-top,0px))] lg:pt-9 pb-10 lg:pb-0 overflow-hidden shrink-0 min-h-[27vh] lg:min-h-full">
+            {/* Soft ambient drifting green & orange glows inside dark panel */}
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute -top-16 -left-16 w-64 h-64 rounded-full bg-[#16A34A]/14 blur-[90px] animate-hero-glow"
+              className="pointer-events-none absolute -top-16 -left-16 w-72 h-72 rounded-full bg-[#16A34A]/20 blur-[95px] animate-hero-glow"
             />
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute bottom-10 -right-14 w-56 h-56 rounded-full bg-[#F97316]/12 blur-[85px] animate-hero-glow"
-              style={{ animationDelay: '-4s' }}
+              className="pointer-events-none absolute bottom-8 -right-14 w-64 h-64 rounded-full bg-[#F97316]/18 blur-[90px] animate-hero-glow-alt"
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute bottom-[22%] left-1/2 -translate-x-1/2 w-56 h-56 rounded-full bg-gradient-to-tr from-[#16A34A]/14 to-[#F97316]/10 blur-[80px] animate-hero-glow"
+              style={{ animationDelay: '-3.5s' }}
             />
 
             {/* Animated concentric radar rings */}
@@ -230,7 +310,39 @@ export function LandingPage({
               style={{ animationDelay: '-3.4s' }}
             />
 
-            <p className="relative z-10 text-xs text-stone-300/80 tracking-wide max-w-sm animate-hero-fade-up">
+            {/* Mobile top brand bar (hidden on desktop since brand shows in right panel) */}
+            <div className="lg:hidden relative z-10 w-full flex items-center justify-between mb-4">
+              <div className="inline-flex items-center gap-2">
+                <span
+                  aria-hidden="true"
+                  className="w-5 h-5 rounded-full bg-gradient-to-tr from-[#16A34A] to-[#F97316] p-[2.5px] shrink-0"
+                >
+                  <span className="block w-full h-full rounded-full bg-[#1C1917]" />
+                </span>
+                <span className="text-base font-bold tracking-tight text-white whitespace-nowrap">
+                  Smart FoodPlan
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => switchMode(mode === 'login' ? 'register' : 'login')}
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-stone-200 hover:text-white cursor-pointer whitespace-nowrap px-3 py-1.5 rounded-full bg-white/[0.08] border border-white/[0.12]"
+              >
+                {mode === 'login' ? (
+                  <>
+                    <UserPlus className="w-3.5 h-3.5" />
+                    {tr('Daftar', 'Sign Up')}
+                  </>
+                ) : (
+                  <>
+                    <LogIn className="w-3.5 h-3.5" />
+                    {tr('Log Masuk', 'Sign In')}
+                  </>
+                )}
+              </button>
+            </div>
+
+            <p className="hidden lg:block relative z-10 text-xs text-stone-300/80 tracking-wide max-w-sm animate-hero-fade-up">
               {tr(
                 'Perancangan pengeluaran makanan pintar & jimat kos untuk peniaga Malaysia.',
                 'Smart, low-cost food production planning for Malaysian kitchens.',
@@ -238,22 +350,28 @@ export function LandingPage({
             </p>
 
             <div
-              className="relative z-10 mt-7 mb-5 animate-hero-fade-up"
+              className="relative z-10 mt-1 mb-1 lg:mt-7 lg:mb-5 animate-hero-fade-up"
               style={{ animationDelay: '120ms' }}
             >
-              <h1 className="[font-family:monospace] text-[70px] leading-[59.6px] font-bold tracking-tight text-white [text-wrap:balance]">
+              <h1 className="[font-family:monospace] text-[30px] leading-[32px] sm:text-[38px] sm:leading-[38px] lg:text-[70px] lg:leading-[59.6px] lg:h-[101.18752px] italic font-bold tracking-tight text-white [text-wrap:balance]">
                 {tr('Kawal Kos,', 'Control Cost,')}
                 <br />
-                <span className="bg-gradient-to-r from-[#4ADE80] via-white to-[#FDBA74] bg-clip-text text-transparent animate-hero-gradient">
+                <span className="italic bg-gradient-to-r from-[#4ADE80] via-white to-[#FDBA74] bg-clip-text text-transparent animate-hero-gradient">
                   {tr('Elak Membazir.', 'Cut Waste.')}
                 </span>
               </h1>
+              <p className="lg:hidden mt-2 text-xs text-stone-300/80 max-w-xs mx-auto">
+                {tr(
+                  'Perancangan makanan pintar & jimat kos.',
+                  'Smart food production planning for Malaysian kitchens.',
+                )}
+              </p>
             </div>
 
-            {/* Floating & Interactive Tilted Smartphone Preview */}
-            <div className="relative z-10 w-[256px] sm:w-[278px] mx-auto animate-hero-phone will-change-transform group">
-              <div className="rounded-t-[36px] bg-[#110F0E] border-[6px] border-b-0 border-[#383330] shadow-[0_24px_60px_rgba(0,0,0,0.65)] overflow-hidden transition-transform duration-500 ease-out group-hover:-translate-y-2 group-hover:scale-[1.02]">
-                <div className="bg-white pt-2.5 px-4 pb-3">
+            {/* Floating & Interactive Tilted Smartphone Preview (desktop only so mobile login shows immediately without scrolling) */}
+            <div className="hidden lg:block relative z-10 w-[278px] mx-auto animate-hero-phone will-change-transform group">
+              <div className="h-[400.25px] rounded-t-[36px] bg-[#110F0E] border-[6px] border-b-0 border-[#383330] shadow-[0_24px_60px_rgba(0,0,0,0.65)] overflow-hidden transition-transform duration-500 ease-out group-hover:-translate-y-2 group-hover:scale-[1.02]">
+                <div className="h-[182.75px] bg-white pt-2.5 px-4 pb-3">
                   <div className="w-16 h-4 bg-[#110F0E] rounded-full mx-auto mb-3" />
                   <div className="flex items-start justify-between text-left gap-2">
                     <div key={activeCard} className="animate-hero-fade-up">
@@ -261,14 +379,16 @@ export function LandingPage({
                         {tr('Ramalan AI Pagi Ini', 'Today’s AI Forecast')}
                       </p>
                       <p className="text-sm font-bold text-[#1C1917] leading-snug mt-0.5 tabular-nums">
-                        {lang === 'en' ? currentPreview.headlineEn : currentPreview.headlineMs}
+                        {lang === 'en'
+                          ? `${currentPreview.verbEn} ${animatedPackCount} ${currentPreview.nounEn}`
+                          : `${currentPreview.verbMs} ${animatedPackCount} ${currentPreview.nounMs}`}
                       </p>
                     </div>
                     <span
                       key={`delta-${activeCard}`}
                       className="text-[10px] font-mono font-semibold text-[#16A34A] shrink-0 animate-hero-fade-up tabular-nums"
                     >
-                      {currentPreview.delta}
+                      +{animatedDelta}%
                     </span>
                   </div>
 
@@ -285,7 +405,7 @@ export function LandingPage({
                             className="w-full bg-gradient-to-t from-[#16A34A] to-[#F97316] rounded-sm animate-hero-bar will-change-transform"
                             style={{
                               height: `${Math.round((bar.total - bar.cost) * 1.45)}%`,
-                              animationDelay: `${360 + idx * 75}ms, ${1150 + idx * 240}ms`,
+                              animationDelay: `${360 + idx * 80}ms, ${1350 + idx * 240}ms`,
                             }}
                           />
                         </div>
@@ -301,12 +421,13 @@ export function LandingPage({
                 <div className="bg-[#1C1917] px-3.5 pt-3 pb-4 text-left space-y-2.5">
                   <div className="flex items-center justify-between text-white/80">
                     <span className="text-[10px] font-medium tabular-nums">
-                      {tr('Untung Minggu Ini: RM 1,420', 'Weekly Profit: RM 1,420')}
+                      {tr('Untung Minggu Ini: RM', 'Weekly Profit: RM')}{' '}
+                      {animatedProfit.toLocaleString('en-MY')}
                     </span>
                     <Search className="w-3 h-3 text-white/45" />
                   </div>
                   <div className="grid grid-cols-3 gap-1.5">
-                    {previewMenus.map((item, idx) => {
+                    {PREVIEW_MENUS.map((item, idx) => {
                       const isActive = idx === activeCard;
                       return (
                         <button
@@ -319,7 +440,9 @@ export function LandingPage({
                               : 'bg-white/[0.05] border-white/[0.06] hover:bg-white/[0.08]'
                           }`}
                         >
-                          <p className="text-[9px] font-mono text-white/95 tabular-nums">{item.qty}</p>
+                          <p className="text-[9px] font-mono text-white/95 tabular-nums">
+                            {item.qty} {item.unit}
+                          </p>
                           <p
                             className={`text-[8px] mt-1.5 truncate transition-colors ${
                               isActive ? 'text-[#4ADE80]' : 'text-stone-400'
@@ -340,19 +463,60 @@ export function LandingPage({
               </div>
             </div>
 
+            {/* Subtle floating food ingredient orbs around the smartphone (desktop hero only) */}
+            <div aria-hidden="true" className="pointer-events-none hidden lg:block absolute inset-0 z-10 overflow-hidden">
+              {/* Fresh pandan / herb leaf — upper left of phone */}
+              <div className="absolute left-[3%] sm:left-[8%] bottom-[42%] sm:bottom-[34%] w-8 h-8 sm:w-10 sm:h-10 rounded-full bg-white/[0.035] border border-[#4ADE80]/20 backdrop-blur-sm flex items-center justify-center shadow-[0_10px_28px_-10px_rgba(22,163,74,0.45)] animate-ingredient-leaf">
+                <svg className="w-4 h-4 sm:w-5 sm:h-5 text-[#4ADE80]/85" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z" />
+                  <path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12" />
+                </svg>
+              </div>
+
+              {/* Minimal chili pepper — upper right of phone */}
+              <div className="absolute right-[3%] sm:right-[9%] bottom-[46%] sm:bottom-[38%] w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white/[0.035] border border-[#FB923C]/25 backdrop-blur-sm flex items-center justify-center shadow-[0_10px_28px_-10px_rgba(249,115,22,0.4)] animate-ingredient-chili">
+                <svg className="w-4 h-4 sm:w-4.5 sm:h-4.5 text-[#FDBA74]/90" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M15.5 4.5c.4 1.3.1 2.7-.8 3.6" />
+                  <path d="M12.5 8c2.4.7 4 3 3.4 5.7-.9 4-5.2 6.8-9.5 6.3-1.2-.1-2-.8-1.8-1.6.2-.7 1.1-1.2 2.2-1.7 2.2-1.1 3.5-3.2 3.7-5.5.1-1.5 1-3.5 2-3.2Z" />
+                </svg>
+              </div>
+
+              {/* Rice grain sprig — lower left of phone */}
+              <div className="absolute left-[4%] sm:left-[11%] bottom-[16%] sm:bottom-[13%] w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white/[0.03] border border-white/[0.12] backdrop-blur-sm flex items-center justify-center animate-ingredient-grain">
+                <svg className="w-4 h-4 sm:w-4.5 sm:h-4.5 text-stone-200/80" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M6 19C10 15 14 10 18 5" />
+                  <path d="M11 11c-2.2-.2-3.5-1.5-3.5-3.5 2 .1 3.3 1.3 3.5 3.5Z" />
+                  <path d="M14.5 8.5c-2.1-.2-3.2-1.3-3.3-3.1 1.8.1 3 1.1 3.3 3.1Z" />
+                  <path d="M12.5 13c.2 2.2 1.5 3.5 3.5 3.5-.1-2-1.3-3.3-3.5-3.5Z" />
+                  <path d="M9.5 16c.2 1.8 1.2 2.9 2.9 3-.1-1.7-1.1-2.8-2.9-3Z" />
+                </svg>
+              </div>
+
+              {/* Citrus / calamansi slice — lower right of phone */}
+              <div className="absolute right-[4%] sm:right-[10%] bottom-[18%] sm:bottom-[16%] w-8 h-8 sm:w-10 sm:h-10 rounded-full bg-white/[0.035] border border-[#4ADE80]/20 backdrop-blur-sm flex items-center justify-center shadow-[0_10px_28px_-10px_rgba(22,163,74,0.35)] animate-ingredient-lime">
+                <svg className="w-4 h-4 sm:w-5 sm:h-5 text-[#86EFAC]/85" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+                  <circle cx="12" cy="12" r="8" />
+                  <path d="M12 4v16" />
+                  <path d="M4 12h16" />
+                  <path d="M6.34 6.34l11.32 11.32" />
+                  <path d="M17.66 6.34L6.34 17.66" />
+                </svg>
+              </div>
+            </div>
+
             <a
               href="#kelebihan"
               aria-label={tr('Lihat ciri-ciri Smart FoodPlan', 'Explore Smart FoodPlan features')}
-              className="hidden lg:inline-flex items-center justify-center w-8 h-8 rounded-full border border-[#16A34A]/60 text-[#4ADE80] hover:bg-[#16A34A]/15 transition-colors absolute bottom-6 right-6 animate-hero-arrow"
+              className="hidden lg:inline-flex items-center justify-center w-8 h-8 rounded-full border border-[#16A34A]/60 text-[#4ADE80] hover:bg-[#16A34A]/15 transition-colors absolute bottom-6 right-6 z-20 animate-hero-arrow"
             >
               <ArrowDown className="w-3.5 h-3.5" />
             </a>
           </div>
 
-          {/* RIGHT: Crisp White Sign In / Register Panel */}
-          <div className="lg:col-span-6 bg-white lg:rounded-l-[36px] px-7 sm:px-12 py-8 flex flex-col justify-between">
-            {/* Top row: Brand + Mode Toggle */}
-            <div className="flex items-center justify-between gap-4">
+          {/* RIGHT / BOTTOM: Crisp White Sign In / Register Sheet (rounded-t-3xl on mobile) */}
+          <div className="lg:col-span-6 flex-1 lg:flex-none lg:h-[685px] -mt-5 lg:mt-0 relative z-20 bg-white rounded-t-[24px] lg:rounded-t-none lg:rounded-l-[36px] px-6 sm:px-12 pt-7 pb-[calc(1.75rem+env(safe-area-inset-bottom,0px))] lg:py-8 flex flex-col justify-between">
+            {/* Top row: Brand + Mode Toggle (desktop only; mobile shows compact bar in dark header) */}
+            <div className="hidden lg:flex items-center justify-between gap-4">
               <div className="inline-flex items-center gap-2.5 shrink-0">
                 <span
                   aria-hidden="true"
@@ -384,15 +548,15 @@ export function LandingPage({
               </button>
             </div>
 
-            {/* Center Form */}
-            <div className="my-10 w-full max-w-[360px] mx-auto space-y-6">
-              <h2 className="text-3xl font-semibold tracking-tight text-[#111827]">
+            {/* Center Form (static, keyboard-friendly 48px pill inputs) */}
+            <div className="my-2 lg:my-10 w-full max-w-[360px] mx-auto space-y-5 lg:space-y-6">
+              <h2 className="text-2xl lg:text-3xl font-semibold tracking-tight text-[#111827]">
                 {mode === 'login'
                   ? tr('Log Masuk', 'Sign In')
                   : tr('Daftar Akaun', 'Sign Up')}
               </h2>
 
-              <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+              <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3.5 lg:space-y-4">
                 {mode === 'register' && (
                   <input
                     type="text"
@@ -400,8 +564,9 @@ export function LandingPage({
                     maxLength={100}
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
+                    onFocus={handleInputFocus}
                     placeholder={tr('Nama Penuh / Nama Kedai', 'Full Name or Shop Name')}
-                    className="w-full px-5 py-3.5 text-sm text-[#0F172A] placeholder:text-slate-400 bg-white border border-slate-200 rounded-full focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A] transition-colors"
+                    className="w-full h-12 px-5 text-sm text-[#0F172A] placeholder:text-slate-400 bg-white border border-slate-200 rounded-full focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A] transition-colors"
                   />
                 )}
 
@@ -410,8 +575,9 @@ export function LandingPage({
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
+                  onFocus={handleInputFocus}
                   placeholder={tr('Emel Anda', 'Email Address')}
-                  className="w-full px-5 py-3.5 text-sm text-[#0F172A] placeholder:text-slate-400 bg-white border border-slate-200 rounded-full focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A] transition-colors"
+                  className="w-full h-12 px-5 text-sm text-[#0F172A] placeholder:text-slate-400 bg-white border border-slate-200 rounded-full focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A] transition-colors"
                 />
 
                 <div className="relative">
@@ -421,8 +587,9 @@ export function LandingPage({
                     minLength={6}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
+                    onFocus={handleInputFocus}
                     placeholder={tr('Kata Laluan', 'Password')}
-                    className="w-full pl-5 pr-12 py-3.5 text-sm text-[#0F172A] placeholder:text-slate-400 bg-white border border-slate-200 rounded-full focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A] transition-colors"
+                    className="w-full h-12 pl-5 pr-12 text-sm text-[#0F172A] placeholder:text-slate-400 bg-white border border-slate-200 rounded-full focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A] transition-colors"
                   />
                   <button
                     type="button"
@@ -466,7 +633,7 @@ export function LandingPage({
                 <button
                   type="submit"
                   disabled={signingIn}
-                  className="w-full inline-flex items-center justify-center gap-2 py-3.5 px-6 text-sm font-semibold text-white rounded-full bg-gradient-to-r from-[#16A34A] to-[#F97316] hover:opacity-95 active:scale-[0.99] transition-all shadow-[0_12px_28px_-10px_rgba(22,163,74,0.45)] disabled:opacity-60 cursor-pointer"
+                  className="w-full h-12 inline-flex items-center justify-center gap-2 px-6 text-sm font-semibold text-white rounded-full bg-gradient-to-r from-[#16A34A] to-[#F97316] hover:opacity-95 active:scale-[0.99] transition-all shadow-[0_12px_28px_-10px_rgba(22,163,74,0.45)] disabled:opacity-60 cursor-pointer"
                 >
                   <LogIn className="w-4 h-4" />
                   {signingIn
@@ -483,36 +650,54 @@ export function LandingPage({
                 <span className="h-px flex-1 bg-slate-200" />
               </div>
 
-              <button
-                type="button"
-                onClick={() => void onGoogleSignIn()}
-                disabled={signingIn}
-                className="w-full inline-flex items-center justify-center gap-2.5 py-3 px-5 text-sm font-medium text-[#0F172A] bg-white border border-slate-200 rounded-full hover:bg-slate-50 transition-colors cursor-pointer disabled:opacity-60"
-              >
-                <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-                  <path
-                    fill="#4285F4"
-                    d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"
-                  />
-                  <path
-                    fill="#34A853"
-                    d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z"
-                  />
-                  <path
-                    fill="#FBBC05"
-                    d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z"
-                  />
-                  <path
-                    fill="#EA4335"
-                    d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z"
-                  />
-                </svg>
-                {tr('Masuk dengan Google', 'Continue with Google')}
-              </button>
+              <div className="space-y-2.5">
+                <button
+                  type="button"
+                  onClick={() => void onGoogleSignIn()}
+                  disabled={signingIn}
+                  className="w-full h-12 inline-flex items-center justify-center gap-2.5 px-5 text-sm font-medium text-[#0F172A] bg-white border border-slate-200 rounded-full hover:bg-slate-50 transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                    <path
+                      fill="#4285F4"
+                      d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"
+                    />
+                    <path
+                      fill="#34A853"
+                      d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z"
+                    />
+                    <path
+                      fill="#FBBC05"
+                      d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z"
+                    />
+                    <path
+                      fill="#EA4335"
+                      d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z"
+                    />
+                  </svg>
+                  {tr('Masuk dengan Google', 'Continue with Google')}
+                </button>
+
+                {/* Mobile Biometric (Face ID / Touch ID / Fingerprint) Quick Login */}
+                <button
+                  type="button"
+                  onClick={() => void handleBiometricClick()}
+                  className="lg:hidden w-full h-12 inline-flex items-center justify-center gap-2.5 px-5 text-sm font-medium text-[#1C1917] bg-[#F8FAFC] border border-[#E2E8F0] rounded-full hover:bg-slate-100 transition-colors cursor-pointer"
+                >
+                  <Fingerprint className="w-4 h-4 text-[#16A34A] shrink-0" />
+                  {tr('Face ID / Cap Jari', 'Face ID / Fingerprint')}
+                </button>
+
+                {biometricNotice && (
+                  <p className="lg:hidden text-[11px] text-slate-600 bg-[#F8FAFC] border border-[#E2E8F0] rounded-2xl px-3.5 py-2 leading-relaxed">
+                    {biometricNotice}
+                  </p>
+                )}
+              </div>
             </div>
 
             {/* Bottom row: Copyright + Features + Language Select */}
-            <div className="flex items-center justify-between gap-4 text-xs text-slate-500 pt-2">
+            <div className="flex items-center justify-between gap-4 text-xs text-slate-500 pt-4 lg:pt-2">
               <span className="truncate">© 2026 Smart FoodPlan</span>
 
               <div className="flex items-center gap-4 shrink-0">
