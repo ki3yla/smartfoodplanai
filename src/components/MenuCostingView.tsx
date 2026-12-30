@@ -1,7 +1,16 @@
 import { useState, type FormEvent } from 'react';
 import { AlertTriangle, Plus, Trash2, Edit3, Lightbulb, X } from 'lucide-react';
+import { ConfirmModal } from './ConfirmModal';
+import { fetchWithFirebaseAuth } from '../lib/authFetch';
 import { useLanguage } from '../lib/i18n';
-import { calcMarginPct, formatRM, MENU_IMAGES } from '../lib/malaysia';
+import {
+  calcIngredientLineCost,
+  calcMarginPct,
+  calcMenuBatchCost,
+  convertUnitQty,
+  formatRM,
+  MENU_IMAGES,
+} from '../lib/malaysia';
 import type {
   InventoryItem,
   MenuCategory,
@@ -50,6 +59,12 @@ export function MenuCostingView({
 
   const [saving, setSaving] = useState(false);
   const [tipLoadingId, setTipLoadingId] = useState<string | null>(null);
+  const [tipSavingId, setTipSavingId] = useState<string | null>(null);
+  const [pendingTips, setPendingTips] = useState<
+    Record<string, { tip: string; biggestCostIngredient: string; suggestedPrice?: number }>
+  >({});
+  const [pendingDeleteMenu, setPendingDeleteMenu] = useState<MenuItem | null>(null);
+  const [deletingMenu, setDeletingMenu] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const categories: Array<{ value: MenuCategory; label: string }> = [
@@ -61,10 +76,7 @@ export function MenuCostingView({
     { value: 'lain', label: tr('Lain-lain', 'Other') },
   ];
 
-  const totalBatchCost = ingredients.reduce(
-    (sum, ing) => sum + (Number(ing.qty) || 0) * (Number(ing.unitPrice) || 0),
-    0,
-  );
+  const { totalBatchCost, incompatibleCount } = calcMenuBatchCost(ingredients, inventory);
   const parsedYield = Math.max(1, Number(yieldServings) || 1);
   const costPerServing = totalBatchCost / parsedYield;
   const parsedPrice = Math.max(0, Number(sellingPrice) || 0);
@@ -152,6 +164,18 @@ export function MenuCostingView({
       return;
     }
 
+    const saveCostCalc = calcMenuBatchCost(validIngredients, inventory);
+    if (saveCostCalc.incompatibleCount > 0) {
+      setErrorMsg(
+        tr(
+          'Terdapat bahan yang mempunyai unit tidak serasi dengan stok dipautkan. Penukaran automatik hanya menyokong kg↔g dan liter↔ml.',
+          'Some ingredients have units incompatible with their linked stock item. Automatic conversion only supports kg↔g and liter↔ml.',
+        ),
+      );
+      return;
+    }
+    const saveCostPerServing = saveCostCalc.totalBatchCost / parsedYield;
+
     setSaving(true);
     setErrorMsg(null);
     try {
@@ -171,7 +195,7 @@ export function MenuCostingView({
           category,
           sellingPrice: parsedPrice,
           yieldServings: parsedYield,
-          costPerServing: Number(costPerServing.toFixed(2)),
+          costPerServing: Number(saveCostPerServing.toFixed(2)),
           ingredients: validIngredients,
           imageUrl: autoImg,
           aiTip,
@@ -200,26 +224,48 @@ export function MenuCostingView({
       return;
     }
 
+    const aiIngredients: Array<{ name: string; qty: number; unit: string; unitPrice: number }> = [];
+    for (const i of validIngredients) {
+      const linkedInv = i.inventoryItemId
+        ? inventory.find((it) => it.id === i.inventoryItemId)
+        : undefined;
+      const targetUnit = linkedInv?.unit || i.unit;
+      const convertedQty = convertUnitQty(Math.max(0, Number(i.qty) || 0), i.unit, targetUnit);
+      if (convertedQty === null) {
+        setErrorMsg(
+          tr(
+            `Unit bahan "${i.name}" (${i.unit}) tidak serasi dengan unit stok (${targetUnit}). Sila betulkan sebelum meminta tip AI.`,
+            `Ingredient "${i.name}" (${i.unit}) is incompatible with stock unit (${targetUnit}). Please fix it before asking for an AI tip.`,
+          ),
+        );
+        return;
+      }
+      aiIngredients.push({
+        name: i.name.trim().slice(0, 100),
+        qty: convertedQty,
+        unit: (targetUnit || 'unit').slice(0, 30),
+        unitPrice: Math.max(0, Number(i.unitPrice) || 0),
+      });
+    }
+
     setTipLoadingId(menu.id);
     setErrorMsg(null);
     try {
-      const resp = await fetch('/api/ai/recipe-tip', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          lang,
-          menuName: menu.name.trim().slice(0, 100),
-          sellingPrice: Math.max(0, Number(menu.sellingPrice) || 0),
-          yieldServings: Math.max(1, Number(menu.yieldServings) || 1),
-          targetMarginPct: Math.min(95, Math.max(0, Number(targetMarginPct) || 40)),
-          ingredients: validIngredients.map((i) => ({
-            name: i.name.trim().slice(0, 100),
-            qty: Math.max(0, Number(i.qty) || 0),
-            unit: (i.unit || 'unit').slice(0, 30),
-            unitPrice: Math.max(0, Number(i.unitPrice) || 0),
-          })),
-        }),
-      });
+      const resp = await fetchWithFirebaseAuth(
+        '/api/ai/recipe-tip',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            lang,
+            menuName: menu.name.trim().slice(0, 100),
+            sellingPrice: Math.max(0, Number(menu.sellingPrice) || 0),
+            yieldServings: Math.max(1, Number(menu.yieldServings) || 1),
+            targetMarginPct: Math.min(95, Math.max(0, Number(targetMarginPct) || 40)),
+            ingredients: aiIngredients,
+          }),
+        },
+        lang,
+      );
       let data: {
         tip?: string;
         biggestCostIngredient?: string;
@@ -239,11 +285,42 @@ export function MenuCostingView({
       if (!resp.ok) {
         throw new Error(data.error || tr('Gagal mendapatkan cadangan AI.', 'Failed to get AI cost tip.'));
       }
-      const priceLabel = lang === 'en' ? 'Suggested price' : 'Harga cadangan';
-      const composedTip = `${data.tip || ''}${
-        data.suggestedPrice ? ` ${priceLabel}: ${formatRM(data.suggestedPrice)}.` : ''
-      }`.trim();
+      setPendingTips((prev) => ({
+        ...prev,
+        [menu.id]: {
+          tip: (data.tip || '').trim(),
+          biggestCostIngredient: (data.biggestCostIngredient || '').trim(),
+          suggestedPrice:
+            typeof data.suggestedPrice === 'number' && Number.isFinite(data.suggestedPrice)
+              ? data.suggestedPrice
+              : undefined,
+        },
+      }));
+    } catch (error) {
+      setErrorMsg(error instanceof Error ? error.message : tr('Ralat AI.', 'AI error.'));
+    } finally {
+      setTipLoadingId(null);
+    }
+  }
 
+  async function handleSavePendingTip(menu: MenuItem) {
+    const pending = pendingTips[menu.id];
+    if (!pending) return;
+
+    const priceLabel = lang === 'en' ? 'Suggested price' : 'Harga cadangan';
+    const biggestLabel = lang === 'en' ? 'Top cost item' : 'Bahan kos utama';
+    const composedTip = [
+      pending.tip,
+      pending.biggestCostIngredient ? `${biggestLabel}: ${pending.biggestCostIngredient}.` : '',
+      pending.suggestedPrice ? `${priceLabel}: ${formatRM(pending.suggestedPrice)}.` : '',
+    ]
+      .filter(Boolean)
+      .join(' ')
+      .trim();
+
+    setTipSavingId(menu.id);
+    setErrorMsg(null);
+    try {
       await onSaveMenu(
         {
           name: menu.name,
@@ -257,11 +334,28 @@ export function MenuCostingView({
         },
         menu.id,
       );
+      setPendingTips((prev) => {
+        const next = { ...prev };
+        delete next[menu.id];
+        return next;
+      });
     } catch (error) {
-      setErrorMsg(error instanceof Error ? error.message : tr('Ralat AI.', 'AI error.'));
+      setErrorMsg(
+        error instanceof Error
+          ? error.message
+          : tr('Gagal menyimpan tip AI.', 'Failed to save AI tip.'),
+      );
     } finally {
-      setTipLoadingId(null);
+      setTipSavingId(null);
     }
+  }
+
+  function dismissPendingTip(menuId: string) {
+    setPendingTips((prev) => {
+      const next = { ...prev };
+      delete next[menuId];
+      return next;
+    });
   }
 
   return (
@@ -322,7 +416,7 @@ export function MenuCostingView({
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder={tr('Contoh: Nasi Lemak Bungkus Telur', 'e.g. Nasi Lemak Bungkus')}
-                className="w-full px-4 py-2 text-sm border border-[#E2E8F0] rounded-full focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A]"
+                className="w-full px-4 py-2 text-[16px] sm:text-sm border border-[#E2E8F0] rounded-full focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A]"
               />
             </label>
 
@@ -331,7 +425,7 @@ export function MenuCostingView({
               <select
                 value={category}
                 onChange={(e) => setCategory(e.target.value as MenuCategory)}
-                className="w-full px-4 py-2 text-sm border border-[#E2E8F0] rounded-full bg-white focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A]"
+                className="w-full px-4 py-2 text-[16px] sm:text-sm border border-[#E2E8F0] rounded-full bg-white focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A]"
               >
                 {categories.map((c) => (
                   <option key={c.value} value={c.value}>
@@ -351,7 +445,7 @@ export function MenuCostingView({
                   required
                   value={sellingPrice}
                   onChange={(e) => setSellingPrice(e.target.value)}
-                  className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-[#E2E8F0] rounded-full focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A]"
+                  className="w-full px-3 py-2 text-[16px] sm:text-sm font-mono tabular-nums border border-[#E2E8F0] rounded-full focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A]"
                 />
               </label>
               <label className="block space-y-1">
@@ -362,7 +456,7 @@ export function MenuCostingView({
                   required
                   value={yieldServings}
                   onChange={(e) => setYieldServings(e.target.value)}
-                  className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-[#E2E8F0] rounded-full focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A]"
+                  className="w-full px-3 py-2 text-[16px] sm:text-sm font-mono tabular-nums border border-[#E2E8F0] rounded-full focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A]"
                 />
               </label>
             </div>
@@ -384,7 +478,140 @@ export function MenuCostingView({
               </button>
             </div>
 
-            <div className="overflow-x-auto border border-slate-200 rounded-lg">
+            {/* Mobile Ingredient Editor Cards */}
+            <div className="md:hidden space-y-3">
+              {ingredients.map((row, idx) => {
+                const linkedInv = row.inventoryItemId
+                  ? inventory.find((it) => it.id === row.inventoryItemId)
+                  : undefined;
+                const lineCalc = calcIngredientLineCost(
+                  row.qty,
+                  row.unit,
+                  row.unitPrice,
+                  linkedInv?.unit,
+                );
+                return (
+                  <div
+                    key={idx}
+                    className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-2xl p-3.5 space-y-3"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-slate-500">
+                        {tr(`Bahan #${idx + 1}`, `Ingredient #${idx + 1}`)}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        {lineCalc.incompatible ? (
+                          <span className="text-[11px] font-medium text-red-700">
+                            {tr(
+                              `Unit tak serasi (${row.unit} ≠ ${lineCalc.priceUnit})`,
+                              `Mismatch (${row.unit} ≠ ${lineCalc.priceUnit})`,
+                            )}
+                          </span>
+                        ) : (
+                          <span className="font-mono text-xs font-semibold tabular-nums text-[#1C1917]">
+                            {formatRM(lineCalc.cost)}
+                            {lineCalc.converted && (
+                              <span className="ml-1 text-[10px] font-normal text-slate-500">
+                                (= {lineCalc.effectiveQty} {lineCalc.priceUnit})
+                              </span>
+                            )}
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => removeIngredient(idx)}
+                          className="p-1.5 text-slate-400 hover:text-red-600 rounded-lg hover:bg-red-50 cursor-pointer"
+                          aria-label={tr('Buang bahan', 'Remove ingredient')}
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <label className="block space-y-1">
+                      <span className="text-[11px] font-medium text-slate-600">
+                        {tr('Paut Stok Dapur (Pilihan)', 'Link Kitchen Stock (Opt.)')}
+                      </span>
+                      <select
+                        value={row.inventoryItemId || ''}
+                        onChange={(e) => linkInventoryItem(idx, e.target.value)}
+                        className="w-full px-3 py-2 text-[16px] sm:text-sm border border-[#E2E8F0] rounded-xl bg-white"
+                      >
+                        <option value="">{tr('Manual', 'Manual')}</option>
+                        {inventory.map((inv) => (
+                          <option key={inv.id} value={inv.id}>
+                            {inv.name} ({formatRM(inv.unitPrice)}/{inv.unit})
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <label className="block space-y-1">
+                      <span className="text-[11px] font-medium text-slate-600">
+                        {tr('Nama Bahan', 'Ingredient Name')}
+                      </span>
+                      <input
+                        type="text"
+                        value={row.name}
+                        onChange={(e) => updateIngredient(idx, { name: e.target.value })}
+                        placeholder={tr('Nama bahan', 'Ingredient name')}
+                        className="w-full px-3 py-2 text-[16px] sm:text-sm border border-[#E2E8F0] rounded-xl bg-white"
+                      />
+                    </label>
+
+                    <div className="grid grid-cols-3 gap-2">
+                      <label className="block space-y-1">
+                        <span className="text-[11px] font-medium text-slate-600">
+                          {tr('Sukatan', 'Qty')}
+                        </span>
+                        <input
+                          type="number"
+                          step="0.05"
+                          min="0"
+                          value={row.qty}
+                          onChange={(e) => updateIngredient(idx, { qty: Number(e.target.value) })}
+                          className="w-full px-2.5 py-2 text-[16px] sm:text-sm font-mono text-right tabular-nums border border-[#E2E8F0] rounded-xl bg-white"
+                        />
+                      </label>
+                      <label className="block space-y-1">
+                        <span className="text-[11px] font-medium text-slate-600">
+                          {tr('Unit', 'Unit')}
+                        </span>
+                        <select
+                          value={row.unit}
+                          onChange={(e) => updateIngredient(idx, { unit: e.target.value as UnitType })}
+                          className={`w-full px-2 py-2 text-[16px] sm:text-sm border rounded-xl bg-white ${
+                            lineCalc.incompatible ? 'border-red-400 text-red-700' : 'border-[#E2E8F0]'
+                          }`}
+                        >
+                          {UNITS.map((u) => (
+                            <option key={u} value={u}>
+                              {u}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="block space-y-1">
+                        <span className="text-[11px] font-medium text-slate-600 truncate block">
+                          {linkedInv ? `RM/${linkedInv.unit}` : tr('RM/Unit', 'RM/Unit')}
+                        </span>
+                        <input
+                          type="number"
+                          step="0.05"
+                          min="0"
+                          value={row.unitPrice}
+                          onChange={(e) => updateIngredient(idx, { unitPrice: Number(e.target.value) })}
+                          className="w-full px-2.5 py-2 text-[16px] sm:text-sm font-mono text-right tabular-nums border border-[#E2E8F0] rounded-xl bg-white"
+                        />
+                      </label>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Desktop Ingredient Table */}
+            <div className="hidden md:block overflow-x-auto border border-slate-200 rounded-lg">
               <table className="w-full text-sm">
                 <thead className="bg-slate-50 text-xs text-slate-600 border-b border-slate-200">
                   <tr>
@@ -399,7 +626,15 @@ export function MenuCostingView({
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {ingredients.map((row, idx) => {
-                    const lineCost = (Number(row.qty) || 0) * (Number(row.unitPrice) || 0);
+                    const linkedInv = row.inventoryItemId
+                      ? inventory.find((it) => it.id === row.inventoryItemId)
+                      : undefined;
+                    const lineCalc = calcIngredientLineCost(
+                      row.qty,
+                      row.unit,
+                      row.unitPrice,
+                      linkedInv?.unit,
+                    );
                     return (
                       <tr key={idx}>
                         <td className="px-2 py-2 min-w-[140px]">
@@ -439,7 +674,9 @@ export function MenuCostingView({
                           <select
                             value={row.unit}
                             onChange={(e) => updateIngredient(idx, { unit: e.target.value as UnitType })}
-                            className="w-full px-2 py-1.5 text-xs border border-slate-200 rounded bg-white"
+                            className={`w-full px-2 py-1.5 text-xs border rounded bg-white ${
+                              lineCalc.incompatible ? 'border-red-400 text-red-700' : 'border-slate-200'
+                            }`}
                           >
                             {UNITS.map((u) => (
                               <option key={u} value={u}>
@@ -457,9 +694,30 @@ export function MenuCostingView({
                             onChange={(e) => updateIngredient(idx, { unitPrice: Number(e.target.value) })}
                             className="w-full px-2 py-1.5 text-xs font-mono text-right tabular-nums border border-slate-200 rounded"
                           />
+                          {linkedInv && (
+                            <p className="mt-0.5 text-[10px] text-slate-500 text-right font-mono">
+                              RM / {linkedInv.unit}
+                            </p>
+                          )}
                         </td>
-                        <td className="px-3 py-2 text-right font-mono text-xs tabular-nums text-slate-700 whitespace-nowrap">
-                          {formatRM(lineCost)}
+                        <td className="px-3 py-2 text-right font-mono text-xs tabular-nums whitespace-nowrap">
+                          {lineCalc.incompatible ? (
+                            <span className="text-[11px] font-sans font-medium text-red-700">
+                              {tr(
+                                `Unit tak serasi (${row.unit} ≠ ${lineCalc.priceUnit})`,
+                                `Mismatch (${row.unit} ≠ ${lineCalc.priceUnit})`,
+                              )}
+                            </span>
+                          ) : (
+                            <>
+                              <div className="text-slate-700">{formatRM(lineCalc.cost)}</div>
+                              {lineCalc.converted && (
+                                <div className="text-[10px] text-slate-500">
+                                  = {lineCalc.effectiveQty} {lineCalc.priceUnit}
+                                </div>
+                              )}
+                            </>
+                          )}
                         </td>
                         <td className="px-2 py-2 text-center">
                           <button
@@ -477,6 +735,14 @@ export function MenuCostingView({
                 </tbody>
               </table>
             </div>
+            {incompatibleCount > 0 && (
+              <p role="alert" className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                {tr(
+                  `${incompatibleCount} bahan mempunyai unit yang tidak boleh ditukar ke unit stok. Penukaran automatik hanya menyokong kg↔g dan liter↔ml.`,
+                  `${incompatibleCount} ingredient(s) have units that cannot convert to the stock unit. Automatic conversion only supports kg↔g and liter↔ml.`,
+                )}
+              </p>
+            )}
           </div>
 
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 py-4 px-5 bg-[#F8FAFC] border border-slate-200 rounded-lg">
@@ -652,6 +918,61 @@ export function MenuCostingView({
                       )}
                     </div>
 
+                    {pendingTips[menu.id] && (
+                      <div className="text-xs bg-[#F0FDF4] border border-emerald-200 rounded-xl p-3 space-y-2 leading-relaxed">
+                        <p className="font-semibold text-[#15803D]">
+                          {tr('Pratonton Cadangan AI (Pilihan)', 'AI Suggestion Preview (Optional)')}
+                        </p>
+                        {pendingTips[menu.id].tip && (
+                          <p className="text-slate-700">{pendingTips[menu.id].tip}</p>
+                        )}
+                        <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-600">
+                          {pendingTips[menu.id].biggestCostIngredient && (
+                            <span>
+                              {tr('Kos tertinggi:', 'Top cost:')}{' '}
+                              <strong className="text-[#1C1917]">
+                                {pendingTips[menu.id].biggestCostIngredient}
+                              </strong>
+                            </span>
+                          )}
+                          {pendingTips[menu.id].suggestedPrice !== undefined && (
+                            <span>
+                              {tr('Harga cadangan:', 'Suggested price:')}{' '}
+                              <strong className="font-mono text-[#1C1917]">
+                                {formatRM(pendingTips[menu.id].suggestedPrice!)}
+                              </strong>
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-slate-500">
+                          {tr(
+                            'Menyimpan tip ini tidak mengubah sukatan resipi, harga bahan, atau harga jualan anda.',
+                            'Saving this tip will not change your recipe quantities, ingredient prices, or selling price.',
+                          )}
+                        </p>
+                        <div className="flex items-center gap-2 pt-1">
+                          <button
+                            type="button"
+                            disabled={tipSavingId === menu.id}
+                            onClick={() => void handleSavePendingTip(menu)}
+                            className="px-3 py-1 text-[11px] font-semibold bg-[#16A34A] text-white rounded-full hover:bg-[#15803D] cursor-pointer disabled:opacity-60"
+                          >
+                            {tipSavingId === menu.id
+                              ? tr('Menyimpan…', 'Saving…')
+                              : tr('Simpan Tip', 'Save Tip')}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={tipSavingId === menu.id}
+                            onClick={() => dismissPendingTip(menu.id)}
+                            className="px-3 py-1 text-[11px] font-medium text-slate-600 bg-white border border-slate-200 rounded-full hover:bg-slate-50 cursor-pointer disabled:opacity-60"
+                          >
+                            {tr('Abaikan', 'Dismiss')}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
                     {menu.aiTip && (
                       <p className="text-xs text-slate-600 bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl p-3 leading-relaxed">
                         {menu.aiTip}
@@ -680,15 +1001,7 @@ export function MenuCostingView({
                         <Edit3 className="w-4 h-4" />
                       </button>
                       <button
-                        onClick={() => {
-                          if (
-                            window.confirm(
-                              tr(`Padam menu "${menu.name}"?`, `Delete menu "${menu.name}"?`),
-                            )
-                          ) {
-                            void onDeleteMenu(menu.id);
-                          }
-                        }}
+                        onClick={() => setPendingDeleteMenu(menu)}
                         className="p-2 text-slate-400 hover:text-red-600 rounded-lg hover:bg-red-50 cursor-pointer"
                         aria-label={tr('Padam menu', 'Delete menu')}
                       >
@@ -702,6 +1015,41 @@ export function MenuCostingView({
           })}
         </div>
       )}
+
+      <ConfirmModal
+        open={pendingDeleteMenu !== null}
+        title={tr('Padam Menu?', 'Delete Menu?')}
+        description={
+          pendingDeleteMenu
+            ? tr(
+                `Adakah anda pasti mahu memadam menu "${pendingDeleteMenu.name}"? Rekod jualan sedia ada tidak akan dipadam.`,
+                `Are you sure you want to delete "${pendingDeleteMenu.name}"? Existing sales logs will remain saved.`,
+              )
+            : ''
+        }
+        confirmLabel={tr('Ya, Padam', 'Delete')}
+        loading={deletingMenu}
+        onCancel={() => {
+          if (!deletingMenu) setPendingDeleteMenu(null);
+        }}
+        onConfirm={async () => {
+          if (!pendingDeleteMenu) return;
+          setDeletingMenu(true);
+          try {
+            await onDeleteMenu(pendingDeleteMenu.id);
+            setPendingDeleteMenu(null);
+          } catch (error) {
+            setErrorMsg(
+              error instanceof Error
+                ? error.message
+                : tr('Gagal memadam menu.', 'Failed to delete menu.'),
+            );
+            setPendingDeleteMenu(null);
+          } finally {
+            setDeletingMenu(false);
+          }
+        }}
+      />
     </div>
   );
 }

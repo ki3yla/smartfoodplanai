@@ -134,7 +134,7 @@ export function ProfileSetup({
               onChange={(e) => setDisplayName(e.target.value)}
               maxLength={100}
               required
-              className="w-full px-4 py-2.5 text-sm bg-white border border-[#E2E8F0] rounded-full focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A]"
+              className="w-full px-4 py-2.5 text-[16px] sm:text-sm bg-white border border-[#E2E8F0] rounded-full focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A]"
               placeholder={tr('Contoh: Puan Aisyah', 'e.g. Puan Aisyah')}
             />
           </label>
@@ -147,7 +147,7 @@ export function ProfileSetup({
               onChange={(e) => setShopName(e.target.value)}
               maxLength={100}
               required
-              className="w-full px-4 py-2.5 text-sm bg-white border border-[#E2E8F0] rounded-full focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A]"
+              className="w-full px-4 py-2.5 text-[16px] sm:text-sm bg-white border border-[#E2E8F0] rounded-full focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A]"
               placeholder={tr('Contoh: Dapur Kak Leha', 'e.g. Dapur Kak Leha')}
             />
           </label>
@@ -185,7 +185,7 @@ export function ProfileSetup({
             <select
               value={locationCity}
               onChange={(e) => setLocationCity(e.target.value)}
-              className="w-full px-4 py-2.5 text-sm bg-white border border-[#E2E8F0] rounded-full focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A]"
+              className="w-full px-4 py-2.5 text-[16px] sm:text-sm bg-white border border-[#E2E8F0] rounded-full focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A]"
             >
               {MALAYSIA_CITIES.map((city) => (
                 <option key={city} value={city}>
@@ -204,7 +204,7 @@ export function ProfileSetup({
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
               maxLength={30}
-              className="w-full px-4 py-2.5 text-sm bg-white border border-[#E2E8F0] rounded-full focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A]"
+              className="w-full px-4 py-2.5 text-[16px] sm:text-sm bg-white border border-[#E2E8F0] rounded-full focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A]"
               placeholder="012-3456789"
             />
           </label>
@@ -219,7 +219,7 @@ export function ProfileSetup({
               max={95}
               value={targetMarginPct}
               onChange={(e) => setTargetMarginPct(e.target.value)}
-              className="w-full px-4 py-2.5 text-sm font-mono tabular-nums bg-white border border-[#E2E8F0] rounded-full focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A]"
+              className="w-full px-4 py-2.5 text-[16px] sm:text-sm font-mono tabular-nums bg-white border border-[#E2E8F0] rounded-full focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A]"
             />
           </label>
         </div>

@@ -2,6 +2,7 @@ import 'dotenv/config';
 import express from 'express';
 import path from 'path';
 import fs from 'fs';
+import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
 import { z } from 'zod';
@@ -19,6 +20,333 @@ const ai = new GoogleGenAI({
 
 function hasGeminiApiKey(): boolean {
   return Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim().length > 0);
+}
+
+// --- Firebase ID Token Verification & AI Rate Limiting ---
+
+const FIREBASE_CERTS_URL =
+  'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
+
+function resolveFirebaseProjectId(): string {
+  const fromEnv = process.env.FIREBASE_PROJECT_ID?.trim();
+  if (fromEnv) return fromEnv;
+  try {
+    const configPath = path.resolve(__dirname, 'firebase-applet-config.json');
+    if (fs.existsSync(configPath)) {
+      const parsed = JSON.parse(fs.readFileSync(configPath, 'utf8')) as { projectId?: unknown };
+      if (typeof parsed.projectId === 'string' && parsed.projectId.trim()) {
+        return parsed.projectId.trim();
+      }
+    }
+  } catch {
+    // Fail closed below if projectId cannot be determined
+  }
+  return '';
+}
+
+const FIREBASE_PROJECT_ID = resolveFirebaseProjectId();
+
+let cachedCerts: Record<string, string> = {};
+let certsExpiresAt = 0;
+let lastCertFetchAt = 0;
+const CERT_REFRESH_COOLDOWN_MS = 30_000;
+
+async function getFirebasePublicCerts(forceRefresh = false): Promise<Record<string, string>> {
+  const now = Date.now();
+  const hasCerts = Object.keys(cachedCerts).length > 0;
+  if (hasCerts && !forceRefresh && now < certsExpiresAt) {
+    return cachedCerts;
+  }
+  if (hasCerts && forceRefresh && now - lastCertFetchAt < CERT_REFRESH_COOLDOWN_MS) {
+    return cachedCerts;
+  }
+
+  lastCertFetchAt = now;
+  const resp = await fetch(FIREBASE_CERTS_URL, { signal: AbortSignal.timeout(6000) });
+  if (!resp.ok) {
+    if (hasCerts) return cachedCerts;
+    throw new Error(`Unable to fetch Firebase public certificates (HTTP ${resp.status}).`);
+  }
+  const json = (await resp.json()) as Record<string, unknown>;
+  const validCerts: Record<string, string> = {};
+  for (const [kid, pem] of Object.entries(json)) {
+    if (typeof pem === 'string' && pem.includes('BEGIN CERTIFICATE')) {
+      validCerts[kid] = pem;
+    }
+  }
+  if (Object.keys(validCerts).length === 0) {
+    throw new Error('Firebase public certificate response was empty.');
+  }
+
+  const cacheControl = resp.headers.get('cache-control') || '';
+  const maxAgeMatch = cacheControl.match(/max-age=(\d+)/i);
+  const maxAgeSec = maxAgeMatch ? Math.min(86_400, Math.max(300, Number(maxAgeMatch[1]))) : 3600;
+  cachedCerts = validCerts;
+  certsExpiresAt = now + maxAgeSec * 1000;
+  return cachedCerts;
+}
+
+function decodeBase64UrlJson<T>(segment: string): T | null {
+  try {
+    const padded = segment.replace(/-/g, '+').replace(/_/g, '/');
+    const padLen = (4 - (padded.length % 4)) % 4;
+    const raw = Buffer.from(padded + '='.repeat(padLen), 'base64').toString('utf8');
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+}
+
+function decodeBase64UrlBuffer(segment: string): Buffer | null {
+  try {
+    if (!/^[A-Za-z0-9_-]+$/.test(segment)) return null;
+    const padded = segment.replace(/-/g, '+').replace(/_/g, '/');
+    const padLen = (4 - (padded.length % 4)) % 4;
+    return Buffer.from(padded + '='.repeat(padLen), 'base64');
+  } catch {
+    return null;
+  }
+}
+
+interface VerifiedFirebaseToken {
+  uid: string;
+  emailVerified: boolean;
+}
+
+async function verifyFirebaseIdToken(token: string): Promise<VerifiedFirebaseToken> {
+  if (!FIREBASE_PROJECT_ID) {
+    throw new Error('AUTH_CONFIG_MISSING');
+  }
+
+  const parts = token.split('.');
+  if (parts.length !== 3) {
+    throw new Error('AUTH_TOKEN_INVALID');
+  }
+  const [headerB64, payloadB64, signatureB64] = parts;
+  const header = decodeBase64UrlJson<{ alg?: unknown; kid?: unknown }>(headerB64);
+  const payload = decodeBase64UrlJson<Record<string, unknown>>(payloadB64);
+  const signature = decodeBase64UrlBuffer(signatureB64);
+
+  if (
+    !header ||
+    !payload ||
+    !signature ||
+    header.alg !== 'RS256' ||
+    typeof header.kid !== 'string' ||
+    !header.kid
+  ) {
+    throw new Error('AUTH_TOKEN_INVALID');
+  }
+
+  let certs = await getFirebasePublicCerts(false);
+  let certPem = certs[header.kid];
+  if (!certPem) {
+    certs = await getFirebasePublicCerts(true);
+    certPem = certs[header.kid];
+  }
+  if (!certPem) {
+    throw new Error('AUTH_TOKEN_INVALID');
+  }
+
+  const verifier = crypto.createVerify('RSA-SHA256');
+  verifier.update(`${headerB64}.${payloadB64}`);
+  verifier.end();
+  const isSigValid = verifier.verify(certPem, signature);
+  if (!isSigValid) {
+    throw new Error('AUTH_TOKEN_INVALID');
+  }
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  const expectedIssuer = `https://securetoken.google.com/${FIREBASE_PROJECT_ID}`;
+  const aud = payload.aud;
+  const iss = payload.iss;
+  const sub = payload.sub;
+  const exp = Number(payload.exp);
+  const iat = Number(payload.iat);
+  const authTime = payload.auth_time !== undefined ? Number(payload.auth_time) : 0;
+
+  if (
+    aud !== FIREBASE_PROJECT_ID ||
+    iss !== expectedIssuer ||
+    typeof sub !== 'string' ||
+    sub.length < 1 ||
+    sub.length > 128 ||
+    !Number.isFinite(exp) ||
+    exp <= nowSec ||
+    !Number.isFinite(iat) ||
+    iat > nowSec + 60 ||
+    (authTime !== 0 && (!Number.isFinite(authTime) || authTime > nowSec + 60))
+  ) {
+    throw new Error('AUTH_TOKEN_INVALID');
+  }
+
+  return {
+    uid: sub,
+    emailVerified: payload.email_verified === true,
+  };
+}
+
+interface RateLimitBucket {
+  timestamps: number[];
+}
+
+const ipRateBuckets = new Map<string, RateLimitBucket>();
+const userMinuteBuckets = new Map<string, RateLimitBucket>();
+const userHourBuckets = new Map<string, RateLimitBucket>();
+
+const IP_LIMIT_PER_MIN = 30;
+const USER_LIMIT_PER_MIN = 10;
+const USER_LIMIT_PER_HOUR = 60;
+
+function pruneRateBuckets(store: Map<string, RateLimitBucket>, windowMs: number, now: number) {
+  if (store.size < 1000) return;
+  for (const [key, bucket] of store.entries()) {
+    const active = bucket.timestamps.filter((t) => now - t < windowMs);
+    if (active.length === 0) {
+      store.delete(key);
+    } else {
+      bucket.timestamps = active;
+    }
+  }
+}
+
+function consumeRateLimit(
+  store: Map<string, RateLimitBucket>,
+  key: string,
+  limit: number,
+  windowMs: number,
+  now: number,
+): { allowed: boolean; retryAfterSec: number } {
+  pruneRateBuckets(store, windowMs, now);
+  const existing = store.get(key);
+  const active = existing ? existing.timestamps.filter((t) => now - t < windowMs) : [];
+  if (active.length >= limit) {
+    const oldest = active[0];
+    const retryAfterSec = Math.max(1, Math.ceil((windowMs - (now - oldest)) / 1000));
+    store.set(key, { timestamps: active });
+    return { allowed: false, retryAfterSec };
+  }
+  active.push(now);
+  store.set(key, { timestamps: active });
+  return { allowed: true, retryAfterSec: 0 };
+}
+
+function getClientIp(req: express.Request): string {
+  const xff = req.headers['x-forwarded-for'];
+  if (typeof xff === 'string' && xff.trim().length > 0) {
+    return xff.split(',')[0].trim().slice(0, 64);
+  }
+  return (req.socket?.remoteAddress || 'unknown').slice(0, 64);
+}
+
+async function requireFirebaseUserForAi(
+  req: express.Request,
+  res: express.Response,
+  next: express.NextFunction,
+): Promise<void> {
+  const isEn = (req.body as { lang?: unknown } | undefined)?.lang !== 'ms';
+  const now = Date.now();
+
+  // Pre-auth IP throttle to limit unauthenticated floods before cert/crypto work.
+  const ipKey = getClientIp(req);
+  const ipCheck = consumeRateLimit(ipRateBuckets, ipKey, IP_LIMIT_PER_MIN, 60_000, now);
+  if (!ipCheck.allowed) {
+    res.setHeader('Retry-After', String(ipCheck.retryAfterSec));
+    res.status(429).json({
+      error: isEn
+        ? `Too many AI requests from this network. Please wait ${ipCheck.retryAfterSec}s and try again.`
+        : `Terlalu banyak permintaan AI daripada rangkaian ini. Sila tunggu ${ipCheck.retryAfterSec} saat dan cuba lagi.`,
+    });
+    return;
+  }
+
+  const authHeader = req.headers.authorization || '';
+  if (!authHeader.startsWith('Bearer ')) {
+    res.status(401).json({
+      error: isEn
+        ? 'Please sign in to use AI features.'
+        : 'Sila log masuk untuk menggunakan ciri AI.',
+    });
+    return;
+  }
+
+  const token = authHeader.slice('Bearer '.length).trim();
+  if (!token || token.length > 8192) {
+    res.status(401).json({
+      error: isEn
+        ? 'Invalid session token. Please sign in again.'
+        : 'Token sesi tidak sah. Sila log masuk semula.',
+    });
+    return;
+  }
+
+  let verified: VerifiedFirebaseToken;
+  try {
+    verified = await verifyFirebaseIdToken(token);
+  } catch (error) {
+    const code = error instanceof Error ? error.message : '';
+    if (code === 'AUTH_CONFIG_MISSING' || !code.startsWith('AUTH_TOKEN_')) {
+      console.error('Firebase ID token verification unavailable:', code || error);
+      res.status(503).json({
+        error: isEn
+          ? 'Authentication service is temporarily unavailable. Please try again.'
+          : 'Servis pengesahan tidak tersedia buat sementara. Sila cuba lagi.',
+      });
+      return;
+    }
+    res.status(401).json({
+      error: isEn
+        ? 'Your session has expired or is invalid. Please sign in again.'
+        : 'Sesi anda telah tamat tempoh atau tidak sah. Sila log masuk semula.',
+    });
+    return;
+  }
+
+  if (!verified.emailVerified) {
+    res.status(403).json({
+      error: isEn
+        ? 'Please verify your email address before using AI features.'
+        : 'Sila sahkan alamat e-mel anda terlebih dahulu sebelum menggunakan ciri AI.',
+    });
+    return;
+  }
+
+  const minCheck = consumeRateLimit(
+    userMinuteBuckets,
+    verified.uid,
+    USER_LIMIT_PER_MIN,
+    60_000,
+    now,
+  );
+  if (!minCheck.allowed) {
+    res.setHeader('Retry-After', String(minCheck.retryAfterSec));
+    res.status(429).json({
+      error: isEn
+        ? `Too many AI requests. Please wait ${minCheck.retryAfterSec}s before trying again.`
+        : `Terlalu banyak permintaan AI. Sila tunggu ${minCheck.retryAfterSec} saat sebelum mencuba lagi.`,
+    });
+    return;
+  }
+
+  const hourCheck = consumeRateLimit(
+    userHourBuckets,
+    verified.uid,
+    USER_LIMIT_PER_HOUR,
+    3_600_000,
+    now,
+  );
+  if (!hourCheck.allowed) {
+    res.setHeader('Retry-After', String(hourCheck.retryAfterSec));
+    res.status(429).json({
+      error: isEn
+        ? 'Hourly AI usage limit reached. Please try again later.'
+        : 'Had penggunaan AI sejam telah dicapai. Sila cuba semula kemudian.',
+    });
+    return;
+  }
+
+  res.locals.firebaseUid = verified.uid;
+  next();
 }
 
 function parseAiJson<T>(raw: string): T {
@@ -309,6 +637,7 @@ const ForecastRequestSchema = z.object({
   businessType: z.enum(['gerai', 'home-based', 'katering']),
   locationCity: z.string().min(1).max(80),
   weatherSummary: z.string().min(1).max(200),
+  isLiveWeather: z.boolean().optional(),
   calendarContext: z.string().min(1).max(200),
   specialEvent: z.string().max(160).optional(),
   menus: z
@@ -316,17 +645,19 @@ const ForecastRequestSchema = z.object({
       z.object({
         id: z.string().min(1).max(128),
         name: z.string().min(1).max(100),
-        sellingPrice: z.number().min(0),
-        costPerServing: z.number().min(0),
-        avgSold: z.number().min(0),
-        avgWaste: z.number().min(0),
+        sellingPrice: z.number().min(0).max(100_000),
+        costPerServing: z.number().min(0).max(100_000),
+        yieldServings: z.number().int().min(1).max(10_000).optional(),
+        logCount: z.number().int().min(0).max(10_000).optional(),
+        avgSold: z.number().min(0).max(100_000).nullable(),
+        avgWaste: z.number().min(0).max(100_000).nullable(),
       }),
     )
     .min(1)
     .max(15),
 });
 
-app.post('/api/ai/forecast', async (req, res) => {
+app.post('/api/ai/forecast', requireFirebaseUserForAi, async (req, res) => {
   const parsed = ForecastRequestSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'Invalid forecast input / Input ramalan tidak sah.' });
@@ -351,39 +682,68 @@ app.post('/api/ai/forecast', async (req, res) => {
       locationCity,
       date,
       weatherSummary,
+      isLiveWeather,
       calendarContext,
       specialEvent,
       menus,
     } = parsed.data;
     const isEn = lang === 'en';
+    const weatherLine =
+      isLiveWeather === false
+        ? isEn
+          ? `Weather: LIVE WEATHER DATA UNAVAILABLE (${weatherSummary}). Do NOT invent temperature or rain probability numbers.`
+          : `Cuaca: DATA CUACA LANGSUNG TIDAK TERSEDIA (${weatherSummary}). JANGAN reka angka suhu atau peratus peluang hujan.`
+        : isEn
+        ? `Weather (live): ${weatherSummary}`
+        : `Cuaca (semasa): ${weatherSummary}`;
+
+    const menuHistoryLines = menus.map((m) => {
+      const hasHistory =
+        m.avgSold !== null && (m.logCount === undefined || m.logCount > 0);
+      const yieldInfo = m.yieldServings
+        ? isEn
+          ? `batch capacity ${m.yieldServings} servings (NOT historical demand)`
+          : `kapasiti periuk ${m.yieldServings} hidangan (BUKAN sejarah jualan)`
+        : '';
+
+      if (hasHistory) {
+        const countLabel =
+          m.logCount !== undefined
+            ? isEn
+              ? `${m.logCount} log(s)`
+              : `${m.logCount} rekod`
+            : isEn
+            ? 'historical logs'
+            : 'rekod sejarah';
+        return isEn
+          ? `- ${m.name} (id: ${m.id}): Selling price RM${m.sellingPrice.toFixed(2)}, Cost RM${m.costPerServing.toFixed(2)}, Avg sold ${m.avgSold!.toFixed(0)} units across ${countLabel}, Avg waste ${(m.avgWaste ?? 0).toFixed(0)} units${yieldInfo ? `, ${yieldInfo}` : ''}.`
+          : `- ${m.name} (id: ${m.id}): Harga jual RM${m.sellingPrice.toFixed(2)}, Kos RM${m.costPerServing.toFixed(2)}, Purata terjual ${m.avgSold!.toFixed(0)} unit daripada ${countLabel}, Purata lebihan/bazir ${(m.avgWaste ?? 0).toFixed(0)} unit${yieldInfo ? `, ${yieldInfo}` : ''}.`;
+      }
+
+      return isEn
+        ? `- ${m.name} (id: ${m.id}): Selling price RM${m.sellingPrice.toFixed(2)}, Cost RM${m.costPerServing.toFixed(2)}, NO sales history recorded yet (0 logs)${yieldInfo ? `, ${yieldInfo}` : ''}. Do NOT assume batch capacity equals demand; suggest a cautious starter estimate and note uncertainty.`
+        : `- ${m.name} (id: ${m.id}): Harga jual RM${m.sellingPrice.toFixed(2)}, Kos RM${m.costPerServing.toFixed(2)}, TIADA sejarah jualan direkodkan lagi (0 rekod)${yieldInfo ? `, ${yieldInfo}` : ''}. JANGAN anggap kapasiti periuk sebagai permintaan sebenar; cadangkan kuantiti permulaan berhati-hati dan nyatakan ketidakpastian.`;
+    });
 
     const prompt = isEn
       ? [
           `You are an AI food production planner for a small-scale Malaysian producer named "${shopName}" (${businessType}) in ${locationCity}.`,
           `Date: ${date}`,
-          `Weather: ${weatherSummary}`,
+          weatherLine,
           `Malaysia Calendar Context: ${calendarContext}${specialEvent ? ` | Vendor note: ${specialEvent}` : ''}`,
-          `Menu List & Recent History:`,
-          ...menus.map(
-            (m) =>
-              `- ${m.name} (id: ${m.id}): Selling price RM${m.sellingPrice.toFixed(2)}, Cost RM${m.costPerServing.toFixed(
-                2,
-              )}, Avg sold ${m.avgSold.toFixed(0)} units, Avg waste ${m.avgWaste.toFixed(0)} units.`,
-          ),
+          `Menu List & Actual Sales History:`,
+          ...menuHistoryLines,
+          `Rules: Only return recommendations using the exact menu ids provided above. Never invent historical sales data or weather figures. Do NOT treat batch capacity (yieldServings) as actual sales demand. Clearly frame quantities as estimates, not guaranteed sales.`,
           `Provide practical, accurate recommended cooking quantities in plain English so the vendor avoids wasting ingredients without missing sales.`,
         ].join('\n')
       : [
           `Anda ialah perancang pengeluaran makanan AI untuk peniaga kecil Malaysia bernama "${shopName}" (${businessType}) di ${locationCity}.`,
           `Tarikh: ${date}`,
-          `Cuaca: ${weatherSummary}`,
+          weatherLine,
           `Konteks Kalendar Malaysia: ${calendarContext}${specialEvent ? ` | Catatan peniaga: ${specialEvent}` : ''}`,
-          `Senarai Menu & Sejarah Ringkas:`,
-          ...menus.map(
-            (m) =>
-              `- ${m.name} (id: ${m.id}): Harga jual RM${m.sellingPrice.toFixed(2)}, Kos RM${m.costPerServing.toFixed(
-                2,
-              )}, Purata terjual ${m.avgSold.toFixed(0)} unit, Purata lebihan/bazir ${m.avgWaste.toFixed(0)} unit.`,
-          ),
+          `Senarai Menu & Sejarah Jualan Sebenar:`,
+          ...menuHistoryLines,
+          `Peraturan: Hanya pulangkan cadangan menggunakan id menu tepat di atas. Jangan reka sejarah jualan palsu atau angka cuaca. JANGAN anggap kapasiti periuk (yieldServings) sebagai permintaan jualan sebenar. Nyatakan cadangan sebagai anggaran, bukan jaminan jualan.`,
           `Berikan cadangan jumlah masakan yang tepat dan praktikal dalam Bahasa Melayu mudah supaya peniaga tidak membazir bahan mentah tetapi juga tidak terlepas jualan.`,
         ].join('\n');
 
@@ -445,21 +805,51 @@ app.post('/api/ai/forecast', async (req, res) => {
       recommendations?: Array<Record<string, unknown>>;
     }>(raw);
 
+    const menuMap = new Map(menus.map((m) => [m.id, m]));
+    const seenIds = new Set<string>();
     const allowedRisk = new Set(['rendah', 'sederhana', 'tinggi']);
-    const recommendations = Array.isArray(parsedOutput.recommendations)
-      ? parsedOutput.recommendations.slice(0, 15).map((r, idx) => {
-          const fallbackMenu = menus[idx] || menus[0];
-          const riskRaw = typeof r.wasteRisk === 'string' ? r.wasteRisk : 'sederhana';
-          return {
-            menuId: typeof r.menuId === 'string' && r.menuId.trim() ? r.menuId.trim().slice(0, 128) : fallbackMenu.id,
-            menuName: typeof r.menuName === 'string' && r.menuName.trim() ? r.menuName.trim().slice(0, 100) : fallbackMenu.name,
-            recommendedQty: Math.max(0, Math.round(Number(r.recommendedQty) || 0)),
-            baselineQty: Math.max(0, Math.round(Number(r.baselineQty) || fallbackMenu.avgSold || 0)),
-            wasteRisk: allowedRisk.has(riskRaw) ? riskRaw : 'sederhana',
-            reason: typeof r.reason === 'string' ? r.reason.trim().slice(0, 400) : '',
-          };
-        })
-      : [];
+    const recommendations: Array<{
+      menuId: string;
+      menuName: string;
+      recommendedQty: number;
+      baselineQty: number;
+      wasteRisk: string;
+      reason: string;
+    }> = [];
+
+    if (Array.isArray(parsedOutput.recommendations)) {
+      for (const r of parsedOutput.recommendations.slice(0, 15)) {
+        const candidateId = typeof r.menuId === 'string' ? r.menuId.trim() : '';
+        const matchedMenu = menuMap.get(candidateId);
+        // Reject unknown/invented menu IDs and duplicates.
+        if (!matchedMenu || seenIds.has(matchedMenu.id)) continue;
+        seenIds.add(matchedMenu.id);
+
+        const hasHistory =
+          matchedMenu.avgSold !== null &&
+          (matchedMenu.logCount === undefined || matchedMenu.logCount > 0);
+        const authoritativeBaseline = hasHistory
+          ? Math.max(0, Math.round(matchedMenu.avgSold!))
+          : 0;
+        const maxReasonableQty = hasHistory && matchedMenu.avgSold! > 0
+          ? Math.min(10_000, Math.max(50, Math.ceil(matchedMenu.avgSold! * 3), Math.ceil((matchedMenu.yieldServings || 0) * 5)))
+          : Math.min(5_000, Math.max(30, Math.ceil((matchedMenu.yieldServings || 20) * 2)));
+        const rawRec = Number(r.recommendedQty);
+        const boundedRec = Number.isFinite(rawRec)
+          ? Math.min(maxReasonableQty, Math.max(0, Math.round(rawRec)))
+          : 0;
+
+        const riskRaw = typeof r.wasteRisk === 'string' ? r.wasteRisk : 'sederhana';
+        recommendations.push({
+          menuId: matchedMenu.id,
+          menuName: matchedMenu.name,
+          recommendedQty: boundedRec,
+          baselineQty: authoritativeBaseline,
+          wasteRisk: allowedRisk.has(riskRaw) ? riskRaw : 'sederhana',
+          reason: typeof r.reason === 'string' ? r.reason.trim().slice(0, 400) : '',
+        });
+      }
+    }
 
     res.json({
       summaryNote:
@@ -479,23 +869,23 @@ app.post('/api/ai/forecast', async (req, res) => {
 const RecipeTipSchema = z.object({
   lang: z.enum(['ms', 'en']).optional(),
   menuName: z.string().min(1).max(100),
-  sellingPrice: z.number().min(0),
-  yieldServings: z.number().min(1),
+  sellingPrice: z.number().min(0).max(100_000),
+  yieldServings: z.number().min(1).max(10_000),
   targetMarginPct: z.number().min(0).max(95),
   ingredients: z
     .array(
       z.object({
         name: z.string().min(1).max(100),
-        qty: z.number().min(0),
+        qty: z.number().min(0).max(100_000),
         unit: z.string().min(1).max(30),
-        unitPrice: z.number().min(0),
+        unitPrice: z.number().min(0).max(100_000),
       }),
     )
     .min(1)
     .max(25),
 });
 
-app.post('/api/ai/recipe-tip', async (req, res) => {
+app.post('/api/ai/recipe-tip', requireFirebaseUserForAi, async (req, res) => {
   const parsed = RecipeTipSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'Invalid recipe input / Input resipi tidak sah.' });
@@ -519,26 +909,44 @@ app.post('/api/ai/recipe-tip', async (req, res) => {
     const costPerServing = totalBatchCost / yieldServings;
     const profitPerServing = sellingPrice - costPerServing;
     const marginPct = sellingPrice > 0 ? (profitPerServing / sellingPrice) * 100 : 0;
+    const targetSuggestedPrice =
+      targetMarginPct < 95 && costPerServing > 0
+        ? costPerServing / (1 - targetMarginPct / 100)
+        : sellingPrice;
+
+    const biggestCostItem = ingredients.reduce(
+      (best, ing) => {
+        const lineCost = ing.qty * ing.unitPrice;
+        return lineCost > best.cost ? { name: ing.name, cost: lineCost } : best;
+      },
+      { name: ingredients[0].name, cost: ingredients[0].qty * ingredients[0].unitPrice },
+    );
 
     const prompt = isEn
       ? [
-          `Analyze the cost of this Malaysian menu recipe:`,
+          `Analyze the cost of this Malaysian menu recipe using ONLY the verified figures below:`,
           `Menu: ${menuName} (${yieldServings} servings per batch)`,
-          `Selling price: RM${sellingPrice.toFixed(2)} | Cost per serving: RM${costPerServing.toFixed(2)} | Profit per serving: RM${profitPerServing.toFixed(2)} (${marginPct.toFixed(1)}%) | Target margin: ${targetMarginPct}%`,
+          `Total batch cost: RM${totalBatchCost.toFixed(2)} | Cost per serving: RM${costPerServing.toFixed(2)} | Selling price: RM${sellingPrice.toFixed(2)} | Profit per serving: RM${profitPerServing.toFixed(2)} (${marginPct.toFixed(1)}%) | Target margin: ${targetMarginPct}%`,
+          `Target price to reach ${targetMarginPct}% margin (math-verified): RM${targetSuggestedPrice.toFixed(2)}`,
+          `Highest-cost ingredient (math-verified): ${biggestCostItem.name} (RM${biggestCostItem.cost.toFixed(2)} per batch)`,
           `Ingredients:`,
           ...ingredients.map(
             (i) => `- ${i.name}: ${i.qty} ${i.unit} @ RM${i.unitPrice.toFixed(2)} = RM${(i.qty * i.unitPrice).toFixed(2)}`,
           ),
+          `Rules: Do NOT invent market prices, suppliers, or phone numbers. Use only the verified RM figures above. Frame everything as optional advice (never claim recipes or prices were changed).`,
           `Suggest 2-3 practical halal cost-saving tips without hurting taste (wholesale buying, fresh alternatives, or price adjustment if margin is thin).`,
         ].join('\n')
       : [
-          `Analisis kos resipi Malaysia berikut:`,
+          `Analisis kos resipi Malaysia berikut menggunakan HANYA angka sah di bawah:`,
           `Menu: ${menuName} (${yieldServings} bungkus/hidangan per periuk)`,
-          `Harga jual: RM${sellingPrice.toFixed(2)} | Kos sebenar sebungkus: RM${costPerServing.toFixed(2)} | Untung sebungkus: RM${profitPerServing.toFixed(2)} (${marginPct.toFixed(1)}%) | Sasaran margin: ${targetMarginPct}%`,
+          `Jumlah kos 1 periuk: RM${totalBatchCost.toFixed(2)} | Kos sebenar sebungkus: RM${costPerServing.toFixed(2)} | Harga jual: RM${sellingPrice.toFixed(2)} | Untung sebungkus: RM${profitPerServing.toFixed(2)} (${marginPct.toFixed(1)}%) | Sasaran margin: ${targetMarginPct}%`,
+          `Harga sasaran untuk capai margin ${targetMarginPct}% (disahkan): RM${targetSuggestedPrice.toFixed(2)}`,
+          `Bahan kos tertinggi (disahkan): ${biggestCostItem.name} (RM${biggestCostItem.cost.toFixed(2)} se-periuk)`,
           `Bahan-bahan:`,
           ...ingredients.map(
             (i) => `- ${i.name}: ${i.qty} ${i.unit} @ RM${i.unitPrice.toFixed(2)} = RM${(i.qty * i.unitPrice).toFixed(2)}`,
           ),
+          `Peraturan: JANGAN reka harga pasaran, nama pembekal, atau nombor telefon. Gunakan hanya angka RM sah di atas. Nyatakan semua tip sebagai cadangan pilihan sahaja (tidak mengubah resipi atau harga).`,
           `Cadangkan 2-3 cara praktikal untuk jimat kos secara halal tanpa rosakkan rasa (contoh: beli borong, guna bahan alternatif segar, pelarasan harga jualan jika margin tipis).`,
         ].join('\n');
 
@@ -580,17 +988,36 @@ app.post('/api/ai/recipe-tip', async (req, res) => {
       suggestedPrice?: unknown;
     }>(raw);
 
+    const candidateBiggest =
+      typeof parsedOutput.biggestCostIngredient === 'string'
+        ? parsedOutput.biggestCostIngredient.trim()
+        : '';
+    const matchesKnownIngredient = candidateBiggest
+      ? ingredients.find(
+          (i) =>
+            i.name.trim().toLowerCase() === candidateBiggest.toLowerCase() ||
+            candidateBiggest.toLowerCase().includes(i.name.trim().toLowerCase()),
+        )
+      : undefined;
+    const verifiedBiggest = matchesKnownIngredient ? matchesKnownIngredient.name : biggestCostItem.name;
+
+    const minReasonablePrice = costPerServing > 0 ? Math.max(0.1, costPerServing) : 0;
+    const maxReasonablePrice = Math.min(
+      100_000,
+      Math.max(sellingPrice * 2.5, targetSuggestedPrice * 1.5, costPerServing * 5, 10),
+    );
     const suggestedPriceNum = Number(parsedOutput.suggestedPrice);
+    const safeSuggestedPrice =
+      Number.isFinite(suggestedPriceNum) &&
+      suggestedPriceNum >= minReasonablePrice &&
+      suggestedPriceNum <= maxReasonablePrice
+        ? Number(suggestedPriceNum.toFixed(2))
+        : Number(Math.max(minReasonablePrice, targetSuggestedPrice || sellingPrice).toFixed(2));
+
     res.json({
       tip: typeof parsedOutput.tip === 'string' ? parsedOutput.tip.trim().slice(0, 750) : '',
-      biggestCostIngredient:
-        typeof parsedOutput.biggestCostIngredient === 'string'
-          ? parsedOutput.biggestCostIngredient.trim().slice(0, 100)
-          : '',
-      suggestedPrice:
-        Number.isFinite(suggestedPriceNum) && suggestedPriceNum >= 0
-          ? Number(suggestedPriceNum.toFixed(2))
-          : Number(sellingPrice.toFixed(2)),
+      biggestCostIngredient: verifiedBiggest.slice(0, 100),
+      suggestedPrice: safeSuggestedPrice,
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : 'AI server error';
@@ -622,7 +1049,7 @@ const ChatRequestSchema = z.object({
   }),
 });
 
-app.post('/api/ai/chat', async (req, res) => {
+app.post('/api/ai/chat', requireFirebaseUserForAi, async (req, res) => {
   const parsed = ChatRequestSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'Invalid chat message / Mesej sembang tidak sah.' });
@@ -644,25 +1071,27 @@ app.post('/api/ai/chat', async (req, res) => {
     const systemInstruction = isEn
       ? [
           `You are Smart FoodPlan Copilot, a smart personal business assistant for a small Malaysian food producer ("${context.shopName}" in ${context.locationCity}).`,
-          `Use friendly, concise, everyday English — like chatting with a trusted business partner on WhatsApp.`,
+          `Use friendly, concise, everyday English — like chatting with a trusted business partner on WhatsApp. Avoid technical jargon.`,
           `Always reference the shop's live data below when answering:`,
-          context.weatherSummary ? `Today's weather: ${context.weatherSummary}` : '',
+          context.weatherSummary ? `Today's weather: ${context.weatherSummary}` : `Today's weather: Not available.`,
           `Menus & Unit Margins:\n${context.menusSummary}`,
           `Kitchen Inventory:\n${context.stockSummary}`,
           `Recent Profit & Loss:\n${context.profitSummary}`,
-          `If the vendor asks for a WhatsApp supplier order message or shopping list, put the ready-to-copy WhatsApp message inside "whatsappDraft" (no excessive markdown asterisks). Otherwise leave "whatsappDraft" as "".`,
+          `Strict accuracy rules: NEVER invent supplier names, supplier phone numbers, ingredient prices, weather values, or sales records that are not listed above. If a detail is missing, clearly say it is not recorded yet. Never claim you saved changes to the database or sent WhatsApp messages automatically.`,
+          `If the vendor asks for a WhatsApp supplier order message or shopping list, put the ready-to-copy WhatsApp message inside "whatsappDraft" (no excessive markdown asterisks, and do not invent prices or phone numbers). Otherwise leave "whatsappDraft" as "".`,
         ]
           .filter(Boolean)
           .join('\n\n')
       : [
           `Anda ialah Smart FoodPlan Copilot, pembantu peribadi pintar untuk peniaga kecil Malaysia ("${context.shopName}" di ${context.locationCity}).`,
-          `Gunakan Bahasa Melayu Malaysia yang mesra, ringkas, dan terus kepada isi — macam berbual dengan rakan niaga di WhatsApp.`,
+          `Gunakan Bahasa Melayu Malaysia yang mesra, ringkas, dan terus kepada isi — macam berbual dengan rakan niaga di WhatsApp. Elakkan jargon teknikal.`,
           `Sentiasa rujuk data sebenar kedai peniaga di bawah apabila menjawab:`,
-          context.weatherSummary ? `Cuaca hari ini: ${context.weatherSummary}` : '',
+          context.weatherSummary ? `Cuaca hari ini: ${context.weatherSummary}` : `Cuaca hari ini: Belum tersedia.`,
           `Ringkasan Menu & Untung Sebungkus:\n${context.menusSummary}`,
           `Ringkasan Stok Dapur:\n${context.stockSummary}`,
           `Ringkasan Untung Rugi Terkini:\n${context.profitSummary}`,
-          `Jika peniaga minta buatkan mesej tempahan barang ke pembekal atau senarai beli barang, letakkan teks mesej WhatsApp yang siap untuk copy & paste di dalam medan "whatsappDraft" (tanpa markdown bintang berlebihan). Jika tidak berkaitan tempahan WhatsApp, biarkan "whatsappDraft" sebagai rentetan kosong "".`,
+          `Peraturan ketepatan ketat: JANGAN sekali-kali reka nama pembekal, nombor telefon pembekal, harga bahan, angka cuaca, atau rekod jualan yang tiada dalam data di atas. Jika maklumat tiada, beritahu dengan jelas bahawa ia belum direkodkan. Jangan dakwa anda telah menyimpan perubahan atau menghantar mesej WhatsApp secara automatik.`,
+          `Jika peniaga minta buatkan mesej tempahan barang ke pembekal atau senarai beli barang, letakkan teks mesej WhatsApp yang siap untuk copy & paste di dalam medan "whatsappDraft" (tanpa markdown bintang berlebihan, dan jangan reka harga atau nombor telefon). Jika tidak berkaitan tempahan WhatsApp, biarkan "whatsappDraft" sebagai rentetan kosong "".`,
         ]
           .filter(Boolean)
           .join('\n\n');

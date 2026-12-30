@@ -1,4 +1,4 @@
-import type { InventoryItem, MenuItem } from '../types';
+import type { InventoryItem, MenuItem, RecipeIngredient, UnitType } from '../types';
 
 export const MALAYSIA_CITIES = [
   'Shah Alam',
@@ -67,12 +67,112 @@ export function calcMarginPct(sellingPrice: number, costPerServing: number): num
   return ((sellingPrice - costPerServing) / sellingPrice) * 100;
 }
 
+const UNIT_CONVERSION_FACTORS: Partial<Record<UnitType, Partial<Record<UnitType, number>>>> = {
+  g: { kg: 0.001 },
+  kg: { g: 1000 },
+  ml: { liter: 0.001 },
+  liter: { ml: 1000 },
+};
+
+/**
+ * Returns the multiplier to convert a quantity from `fromUnit` to `toUnit`,
+ * or `null` if the two units are incompatible (e.g. kg vs liter, g vs biji).
+ */
+export function getUnitConversionFactor(fromUnit: UnitType, toUnit: UnitType): number | null {
+  if (fromUnit === toUnit) return 1;
+  const factor = UNIT_CONVERSION_FACTORS[fromUnit]?.[toUnit];
+  return typeof factor === 'number' ? factor : null;
+}
+
+export function areUnitsCompatible(fromUnit: UnitType, toUnit: UnitType): boolean {
+  return getUnitConversionFactor(fromUnit, toUnit) !== null;
+}
+
+export function convertUnitQty(qty: number, fromUnit: UnitType, toUnit: UnitType): number | null {
+  const safeQty = Number.isFinite(qty) ? qty : 0;
+  const factor = getUnitConversionFactor(fromUnit, toUnit);
+  if (factor === null) return null;
+  return Number((safeQty * factor).toPrecision(12));
+}
+
+export function getCompatibleUnits(baseUnit: UnitType): UnitType[] {
+  if (baseUnit === 'kg' || baseUnit === 'g') return ['kg', 'g'];
+  if (baseUnit === 'liter' || baseUnit === 'ml') return ['liter', 'ml'];
+  return [baseUnit];
+}
+
+export interface IngredientLineCostResult {
+  cost: number;
+  effectiveQty: number;
+  priceUnit: UnitType;
+  converted: boolean;
+  incompatible: boolean;
+}
+
+/**
+ * Calculates the true RM cost of a recipe ingredient line.
+ * When `priceUnit` is provided (from a linked inventory item), `qty` in `recipeUnit`
+ * is converted into `priceUnit` before multiplying by `unitPrice`.
+ */
+export function calcIngredientLineCost(
+  qty: number,
+  recipeUnit: UnitType,
+  unitPrice: number,
+  priceUnit?: UnitType,
+): IngredientLineCostResult {
+  const safeQty = Math.max(0, Number(qty) || 0);
+  const safePrice = Math.max(0, Number(unitPrice) || 0);
+  const targetUnit = priceUnit || recipeUnit;
+
+  const convertedQty = convertUnitQty(safeQty, recipeUnit, targetUnit);
+  if (convertedQty === null) {
+    return {
+      cost: 0,
+      effectiveQty: 0,
+      priceUnit: targetUnit,
+      converted: false,
+      incompatible: true,
+    };
+  }
+
+  return {
+    cost: convertedQty * safePrice,
+    effectiveQty: convertedQty,
+    priceUnit: targetUnit,
+    converted: recipeUnit !== targetUnit,
+    incompatible: false,
+  };
+}
+
+export function calcMenuBatchCost(
+  ingredients: RecipeIngredient[],
+  inventory: InventoryItem[],
+): {
+  totalBatchCost: number;
+  incompatibleCount: number;
+} {
+  let totalBatchCost = 0;
+  let incompatibleCount = 0;
+  for (const ing of ingredients) {
+    const linked = ing.inventoryItemId
+      ? inventory.find((it) => it.id === ing.inventoryItemId)
+      : undefined;
+    const res = calcIngredientLineCost(ing.qty, ing.unit, ing.unitPrice, linked?.unit);
+    if (res.incompatible) {
+      incompatibleCount += 1;
+    } else {
+      totalBatchCost += res.cost;
+    }
+  }
+  return { totalBatchCost, incompatibleCount };
+}
+
 export function buildWhatsappRestockMessage(
   shopName: string,
   items: InventoryItem[],
   lang: 'ms' | 'en' = 'en',
 ): string {
-  const lowItems = items.filter((it) => it.stockQty <= it.reorderLevel * 1.15);
+  const lowItems = items.filter((it) => it.stockQty <= it.reorderLevel);
   const targets = lowItems.length > 0 ? lowItems : items.slice(0, 5);
   const lines = targets.map((it) => {
     const orderQty = Math.max(Math.ceil(it.reorderLevel * 2 - it.stockQty), 1);
@@ -100,25 +200,52 @@ export function buildWhatsappRestockMessage(
   ].join('\n');
 }
 
-export function summarizeMenusForAi(menus: MenuItem[]): string {
-  if (menus.length === 0) return 'Belum ada menu didaftarkan.';
+export function summarizeMenusForAi(menus: MenuItem[], lang: 'ms' | 'en' = 'en'): string {
+  if (menus.length === 0) {
+    return lang === 'en' ? 'No menus registered yet.' : 'Belum ada menu didaftarkan.';
+  }
   return menus
     .map((m) => {
       const profit = m.sellingPrice - m.costPerServing;
       const margin = calcMarginPct(m.sellingPrice, m.costPerServing);
-      return `${m.name}: jual RM${m.sellingPrice.toFixed(2)}, kos RM${m.costPerServing.toFixed(2)}, untung RM${profit.toFixed(2)} (${margin.toFixed(0)}%), hasil ${m.yieldServings} unit/periuk`;
+      return lang === 'en'
+        ? `${m.name}: sell RM${m.sellingPrice.toFixed(2)}, cost RM${m.costPerServing.toFixed(2)}, profit RM${profit.toFixed(2)} (${margin.toFixed(0)}%), batch yield ${m.yieldServings} servings`
+        : `${m.name}: jual RM${m.sellingPrice.toFixed(2)}, kos RM${m.costPerServing.toFixed(2)}, untung RM${profit.toFixed(2)} (${margin.toFixed(0)}%), hasil ${m.yieldServings} unit/periuk`;
     })
     .join('\n');
 }
 
-export function summarizeStockForAi(items: InventoryItem[]): string {
-  if (items.length === 0) return 'Belum ada stok direkodkan.';
+export function summarizeStockForAi(items: InventoryItem[], lang: 'ms' | 'en' = 'en'): string {
+  if (items.length === 0) {
+    return lang === 'en' ? 'No kitchen stock recorded yet.' : 'Belum ada stok direkodkan.';
+  }
   return items
     .map((it) => {
       const exp = daysUntil(it.expiryDate);
-      const lowTag = it.stockQty <= it.reorderLevel ? ' [STOK RENDAH]' : '';
-      const expTag = exp !== null && exp <= 3 ? ` [LUPUT ${exp <= 0 ? 'HARI INI/LEPAS' : `${exp} HARI`}]` : '';
-      return `${it.name}: ${it.stockQty} ${it.unit} (paras pesan semula ${it.reorderLevel} ${it.unit}, harga RM${it.unitPrice.toFixed(2)}/${it.unit})${lowTag}${expTag}`;
+      const lowTag =
+        it.stockQty <= it.reorderLevel
+          ? lang === 'en'
+            ? ' [LOW STOCK]'
+            : ' [STOK RENDAH]'
+          : '';
+      const expTag =
+        exp !== null && exp <= 4
+          ? lang === 'en'
+            ? ` [EXPIRING ${exp <= 0 ? 'TODAY/PAST' : `IN ${exp} DAYS`}]`
+            : ` [LUPUT ${exp <= 0 ? 'HARI INI/LEPAS' : `${exp} HARI`}]`
+          : '';
+      const supplierParts: string[] = [];
+      if (it.supplierName?.trim()) supplierParts.push(it.supplierName.trim());
+      if (it.supplierPhone?.trim()) supplierParts.push(it.supplierPhone.trim());
+      const supplierInfo =
+        supplierParts.length > 0
+          ? lang === 'en'
+            ? `, supplier: ${supplierParts.join(' ')}`
+            : `, pembekal: ${supplierParts.join(' ')}`
+          : '';
+      return lang === 'en'
+        ? `${it.name}: ${it.stockQty} ${it.unit} (reorder at ${it.reorderLevel} ${it.unit}, price RM${it.unitPrice.toFixed(2)}/${it.unit}${supplierInfo})${lowTag}${expTag}`
+        : `${it.name}: ${it.stockQty} ${it.unit} (paras pesan semula ${it.reorderLevel} ${it.unit}, harga RM${it.unitPrice.toFixed(2)}/${it.unit}${supplierInfo})${lowTag}${expTag}`;
     })
     .join('\n');
 }

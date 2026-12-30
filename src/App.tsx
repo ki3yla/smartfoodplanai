@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import {
   createUserWithEmailAndPassword,
   onAuthStateChanged,
@@ -43,12 +43,6 @@ import {
   seedMalaysianSampleData,
 } from './lib/db';
 import { LandingPage } from './components/LandingPage';
-import { ProfileSetup } from './components/ProfileSetup';
-import { DashboardView } from './components/DashboardView';
-import { MenuCostingView } from './components/MenuCostingView';
-import { InventoryView } from './components/InventoryView';
-import { ProductionPlannerView } from './components/ProductionPlannerView';
-import { AiChatView } from './components/AiChatView';
 import type {
   AiForecast,
   AppTab,
@@ -59,6 +53,25 @@ import type {
   UserProfile,
   WeatherInfo,
 } from './types';
+
+const ProfileSetup = lazy(() =>
+  import('./components/ProfileSetup').then((m) => ({ default: m.ProfileSetup })),
+);
+const DashboardView = lazy(() =>
+  import('./components/DashboardView').then((m) => ({ default: m.DashboardView })),
+);
+const MenuCostingView = lazy(() =>
+  import('./components/MenuCostingView').then((m) => ({ default: m.MenuCostingView })),
+);
+const InventoryView = lazy(() =>
+  import('./components/InventoryView').then((m) => ({ default: m.InventoryView })),
+);
+const ProductionPlannerView = lazy(() =>
+  import('./components/ProductionPlannerView').then((m) => ({ default: m.ProductionPlannerView })),
+);
+const AiChatView = lazy(() =>
+  import('./components/AiChatView').then((m) => ({ default: m.AiChatView })),
+);
 
 export default function App() {
   const { lang, tr } = useLanguage();
@@ -615,13 +628,23 @@ export default function App() {
 
   if (!profile) {
     return (
-      <ProfileSetup
-        isOnboarding
-        initialProfile={{}}
-        email={user.email || ''}
-        defaultDisplayName={user.displayName || tr('Peniaga', 'Owner')}
-        onSave={handleSaveProfile}
-      />
+      <Suspense
+        fallback={
+          <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center">
+            <p className="text-sm text-slate-600">
+              {tr('Memuatkan borang profil…', 'Loading profile setup…')}
+            </p>
+          </div>
+        }
+      >
+        <ProfileSetup
+          isOnboarding
+          initialProfile={{}}
+          email={user.email || ''}
+          defaultDisplayName={user.displayName || tr('Peniaga', 'Owner')}
+          onSave={handleSaveProfile}
+        />
+      </Suspense>
     );
   }
 
@@ -786,45 +809,45 @@ export default function App() {
         </header>
 
         <main className="flex-1 p-4 sm:p-8 pb-safe-main lg:pb-8 max-w-[1200px] w-full mx-auto">
-          {activeTab === 'ringkasan' && (
-            <DashboardView
-              profile={profile}
-              menus={menus}
-              inventory={inventory}
-              logs={logs}
-              forecasts={forecasts}
-              weather={weather}
-              onNavigate={setActiveTab}
-              onLoadSampleData={handleLoadSampleData}
-              seeding={seeding}
-            />
-          )}
+          <Suspense
+            fallback={
+              <div className="py-20 flex items-center justify-center">
+                <p className="text-sm text-slate-500">
+                  {tr('Memuatkan paparan…', 'Loading view…')}
+                </p>
+              </div>
+            }
+          >
+            {activeTab === 'ringkasan' && (
+              <DashboardView
+                profile={profile}
+                menus={menus}
+                inventory={inventory}
+                logs={logs}
+                forecasts={forecasts}
+                weather={weather}
+                onNavigate={setActiveTab}
+                onLoadSampleData={handleLoadSampleData}
+                seeding={seeding}
+              />
+            )}
 
-          {activeTab === 'perancang' && (
-            <ProductionPlannerView
-              profile={profile}
-              menus={menus}
-              logs={logs}
-              forecasts={forecasts}
-              weather={weather}
-              weatherLoading={weatherLoading}
-              weatherError={weatherError}
-              onRefreshWeather={() => fetchWeather(profile.locationCity, lang)}
-              onSaveForecast={async (data) => {
-                await saveForecast(user.uid, data);
-                setForecasts(await listForecasts(user.uid));
-              }}
-              onRecordLog={async ({
-                menu,
-                date,
-                cookedQty,
-                soldQty,
-                wasteQty,
-                weatherNote,
-                calendarTag,
-                deductStock,
-              }) => {
-                const res = await recordDailyProductionLog(user.uid, menu, inventory, {
+            {activeTab === 'perancang' && (
+              <ProductionPlannerView
+                profile={profile}
+                menus={menus}
+                logs={logs}
+                forecasts={forecasts}
+                weather={weather}
+                weatherLoading={weatherLoading}
+                weatherError={weatherError}
+                onRefreshWeather={() => fetchWeather(profile.locationCity, lang)}
+                onSaveForecast={async (data) => {
+                  await saveForecast(user.uid, data);
+                  setForecasts(await listForecasts(user.uid));
+                }}
+                onRecordLog={async ({
+                  menu,
                   date,
                   cookedQty,
                   soldQty,
@@ -832,82 +855,92 @@ export default function App() {
                   weatherNote,
                   calendarTag,
                   deductStock,
-                });
-                const [lList, iList] = await Promise.all([
-                  listDailyLogs(user.uid),
-                  listInventory(user.uid),
-                ]);
-                setLogs(lList);
-                setInventory(iList);
-                return res;
-              }}
-              onDeleteLog={async (id) => {
-                await deleteDailyLog(id);
-                setLogs(await listDailyLogs(user.uid));
-              }}
-            />
-          )}
+                }) => {
+                  const res = await recordDailyProductionLog(user.uid, menu, inventory, {
+                    date,
+                    cookedQty,
+                    soldQty,
+                    wasteQty,
+                    weatherNote,
+                    calendarTag,
+                    deductStock,
+                  });
+                  const [lList, iList] = await Promise.all([
+                    listDailyLogs(user.uid),
+                    listInventory(user.uid),
+                  ]);
+                  setLogs(lList);
+                  setInventory(iList);
+                  return res;
+                }}
+                onDeleteLog={async (id) => {
+                  await deleteDailyLog(id);
+                  setLogs(await listDailyLogs(user.uid));
+                }}
+              />
+            )}
 
-          {activeTab === 'menu' && (
-            <MenuCostingView
-              menus={menus}
-              inventory={inventory}
-              targetMarginPct={profile.targetMarginPct}
-              onSaveMenu={async (data, existingId) => {
-                await saveMenuItem(user.uid, data, existingId);
-                setMenus(await listMenus(user.uid));
-              }}
-              onDeleteMenu={async (id) => {
-                await deleteMenuItem(id);
-                setMenus(await listMenus(user.uid));
-              }}
-              onLoadSampleData={handleLoadSampleData}
-              seeding={seeding}
-            />
-          )}
+            {activeTab === 'menu' && (
+              <MenuCostingView
+                menus={menus}
+                inventory={inventory}
+                targetMarginPct={profile.targetMarginPct}
+                onSaveMenu={async (data, existingId) => {
+                  await saveMenuItem(user.uid, data, existingId);
+                  setMenus(await listMenus(user.uid));
+                }}
+                onDeleteMenu={async (id) => {
+                  await deleteMenuItem(id);
+                  setMenus(await listMenus(user.uid));
+                }}
+                onLoadSampleData={handleLoadSampleData}
+                seeding={seeding}
+              />
+            )}
 
-          {activeTab === 'stok' && (
-            <InventoryView
-              items={inventory}
-              shopName={profile.shopName}
-              onSaveItem={async (data, existingId) => {
-                await saveInventoryItem(user.uid, data, existingId);
-                setInventory(await listInventory(user.uid));
-              }}
-              onDeleteItem={async (id) => {
-                await deleteInventoryItem(id);
-                setInventory(await listInventory(user.uid));
-              }}
-            />
-          )}
+            {activeTab === 'stok' && (
+              <InventoryView
+                items={inventory}
+                shopName={profile.shopName}
+                onSaveItem={async (data, existingId) => {
+                  await saveInventoryItem(user.uid, data, existingId);
+                  setInventory(await listInventory(user.uid));
+                }}
+                onDeleteItem={async (id) => {
+                  await deleteInventoryItem(id);
+                  setInventory(await listInventory(user.uid));
+                }}
+              />
+            )}
 
-          {activeTab === 'pembantu' && (
-            <AiChatView
-              profile={profile}
-              menus={menus}
-              inventory={inventory}
-              logs={logs}
-              weather={weather}
-              messages={chatMessages}
-              onSendMessage={async (role, content, whatsappDraft) => {
-                await addChatMessage(user.uid, role, content, whatsappDraft);
-                setChatMessages(await listChatMessages(user.uid));
-              }}
-              onClearHistory={async () => {
-                await clearChatMessages(chatMessages);
-                setChatMessages([]);
-              }}
-            />
-          )}
+            {activeTab === 'pembantu' && (
+              <AiChatView
+                profile={profile}
+                menus={menus}
+                inventory={inventory}
+                logs={logs}
+                weather={weather}
+                messages={chatMessages}
+                onSendMessage={async (role, content, whatsappDraft) => {
+                  await addChatMessage(user.uid, role, content, whatsappDraft);
+                  setChatMessages(await listChatMessages(user.uid));
+                }}
+                onClearHistory={async () => {
+                  await clearChatMessages(chatMessages);
+                  setChatMessages([]);
+                }}
+              />
+            )}
 
-          {activeTab === 'profil' && (
-            <ProfileSetup
-              initialProfile={profile}
-              email={user.email || profile.email}
-              defaultDisplayName={user.displayName || profile.displayName}
-              onSave={handleSaveProfile}
-            />
-          )}
+            {activeTab === 'profil' && (
+              <ProfileSetup
+                initialProfile={profile}
+                email={user.email || profile.email}
+                defaultDisplayName={user.displayName || profile.displayName}
+                onSave={handleSaveProfile}
+              />
+            )}
+          </Suspense>
         </main>
       </div>
 

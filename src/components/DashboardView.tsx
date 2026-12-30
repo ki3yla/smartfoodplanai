@@ -96,6 +96,19 @@ export function DashboardView({
     };
   }, [forecasts, menus, logs, tr]);
 
+  const logsDateScope = useMemo(() => {
+    if (logs.length === 0) return tr('Tiada rekod lagi', 'No records yet');
+    const sorted = logs.map((l) => l.date).filter(Boolean).sort();
+    if (sorted.length === 0) return `${logs.length} ${tr('rekod', 'logs')}`;
+    const first = sorted[0];
+    const last = sorted[sorted.length - 1];
+    const range =
+      first === last
+        ? formatShortDate(first, lang)
+        : `${formatShortDate(first, lang)} – ${formatShortDate(last, lang)}`;
+    return `${range} · ${logs.length} ${tr('rekod', 'logs')}`;
+  }, [logs, lang, tr]);
+
   const dailyChartData = useMemo(() => {
     const map = new Map<string, { date: string; revenue: number; cost: number; profit: number }>();
     for (const log of logs) {
@@ -207,7 +220,7 @@ export function DashboardView({
         <div className="relative space-y-3 max-w-2xl">
           <p className="text-xs font-medium text-stone-400 inline-flex items-center gap-2">
             <Sparkles className="w-3.5 h-3.5 text-[#4ADE80]" />
-            {tr('Cadangan Masak Hari Ini', 'Today’s Cook Recommendation')}
+            {tr('Anggaran Masak Hari Ini', 'Today’s Cook Estimate')}
             {highlightPlan.hasAiForecast && highlightPlan.date
               ? ` · ${formatShortDate(highlightPlan.date, lang)}`
               : ` · ${tr('Anggaran Asas', 'Baseline')}`}
@@ -264,7 +277,7 @@ export function DashboardView({
             {formatRM(totals.revenue)}
           </p>
           <p className="text-xs text-slate-500">
-            {logs.length} {tr('rekod harian', 'daily logs')}
+            {logsDateScope}
           </p>
         </div>
         <div className="bg-white border border-[#E2E8F0] rounded-2xl p-5 space-y-1">

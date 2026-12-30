@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Send, Copy, Check, Trash2 } from 'lucide-react';
+import { ConfirmModal } from './ConfirmModal';
+import { fetchWithFirebaseAuth } from '../lib/authFetch';
 import { useLanguage } from '../lib/i18n';
 import { copyTextToClipboard, formatRM, summarizeMenusForAi, summarizeStockForAi } from '../lib/malaysia';
 import type {
@@ -42,6 +44,8 @@ export function AiChatView({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [lastFailedPrompt, setLastFailedPrompt] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [confirmClearOpen, setConfirmClearOpen] = useState(false);
+  const [clearing, setClearing] = useState(false);
   const endRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -81,26 +85,42 @@ export function AiChatView({
       const totalProfit = logs.reduce((s, l) => s + l.profit, 0);
       const totalWaste = logs.reduce((s, l) => s + l.wasteQty, 0);
 
-      const resp = await fetch('/api/ai/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          lang,
-          message: clean,
-          history: messages.slice(-8).map((m) => ({
-            role: m.role,
-            content: (m.content || '').slice(0, 4000),
-          })),
-          context: {
-            shopName: (profile.shopName || 'Smart FoodPlan Shop').slice(0, 100),
-            locationCity: (profile.locationCity || 'Malaysia').slice(0, 80),
-            weatherSummary: weather?.summary ? weather.summary.slice(0, 200) : undefined,
-            menusSummary: summarizeMenusForAi(menus).slice(0, 2500),
-            stockSummary: summarizeStockForAi(inventory).slice(0, 2500),
-            profitSummary: `Total sales: ${formatRM(totalRev)}, Cost: ${formatRM(totalCost)}, Net profit: ${formatRM(totalProfit)}, Total waste: ${totalWaste} units across ${logs.length} logs.`.slice(0, 2000),
-          },
-        }),
-      });
+      const baseHistory = messages.slice(-9);
+      const dedupedHistory =
+        baseHistory.length > 0 &&
+        baseHistory[baseHistory.length - 1].role === 'user' &&
+        (baseHistory[baseHistory.length - 1].content || '').trim() === clean
+          ? baseHistory.slice(0, -1)
+          : baseHistory;
+
+      const profitSummary =
+        lang === 'en'
+          ? `Total sales: ${formatRM(totalRev)}, Cost: ${formatRM(totalCost)}, Net profit: ${formatRM(totalProfit)}, Total waste: ${totalWaste} units across ${logs.length} logs.`
+          : `Jumlah jualan: ${formatRM(totalRev)}, Kos: ${formatRM(totalCost)}, Untung bersih: ${formatRM(totalProfit)}, Jumlah lebihan/bazir: ${totalWaste} unit daripada ${logs.length} rekod.`;
+
+      const resp = await fetchWithFirebaseAuth(
+        '/api/ai/chat',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            lang,
+            message: clean,
+            history: dedupedHistory.slice(-8).map((m) => ({
+              role: m.role,
+              content: (m.content || '').slice(0, 4000),
+            })),
+            context: {
+              shopName: (profile.shopName || 'Smart FoodPlan Shop').slice(0, 100),
+              locationCity: (profile.locationCity || 'Malaysia').slice(0, 80),
+              weatherSummary: weather?.summary ? weather.summary.slice(0, 200) : undefined,
+              menusSummary: summarizeMenusForAi(menus, lang).slice(0, 2500),
+              stockSummary: summarizeStockForAi(inventory, lang).slice(0, 2500),
+              profitSummary: profitSummary.slice(0, 2000),
+            },
+          }),
+        },
+        lang,
+      );
       let data: { reply?: string; whatsappDraft?: string; error?: string } = {};
       try {
         data = (await resp.json()) as {
@@ -169,15 +189,7 @@ export function AiChatView({
         </div>
         {messages.length > 0 && (
           <button
-            onClick={() => {
-              if (
-                window.confirm(
-                  tr('Padam semua sejarah sembang?', 'Clear all chat history?'),
-                )
-              ) {
-                void onClearHistory();
-              }
-            }}
+            onClick={() => setConfirmClearOpen(true)}
             className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-slate-600 border border-[#E2E8F0] bg-white rounded-full hover:bg-slate-50 cursor-pointer shrink-0"
           >
             <Trash2 className="w-3.5 h-3.5" />
@@ -296,7 +308,7 @@ export function AiChatView({
             onChange={(e) => setDraft(e.target.value)}
             maxLength={1500}
             placeholder={tr('Taip soalan anda dalam Bahasa Melayu…', 'Ask your question in English or Malay…')}
-            className="flex-1 px-4 py-2.5 text-sm bg-[#F8FAFC] border border-[#E2E8F0] rounded-full focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A]"
+            className="flex-1 px-4 py-2.5 text-[16px] sm:text-sm bg-[#F8FAFC] border border-[#E2E8F0] rounded-full focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A]"
           />
           <button
             type="submit"
@@ -308,6 +320,29 @@ export function AiChatView({
           </button>
         </form>
       </div>
+
+      <ConfirmModal
+        open={confirmClearOpen}
+        title={tr('Padam Sejarah Sembang?', 'Clear Chat History?')}
+        description={tr(
+          'Semua perbualan dan draf WhatsApp dalam halaman ini akan dipadam secara kekal.',
+          'All messages and WhatsApp drafts on this screen will be permanently deleted.',
+        )}
+        confirmLabel={tr('Ya, Padam', 'Clear All')}
+        loading={clearing}
+        onCancel={() => {
+          if (!clearing) setConfirmClearOpen(false);
+        }}
+        onConfirm={async () => {
+          setClearing(true);
+          try {
+            await onClearHistory();
+            setConfirmClearOpen(false);
+          } finally {
+            setClearing(false);
+          }
+        }}
+      />
     </div>
   );
 }

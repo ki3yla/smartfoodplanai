@@ -9,6 +9,7 @@ import {
   formatShortDate,
 } from '../lib/malaysia';
 import type { InventoryCategory, InventoryItem, UnitType } from '../types';
+import { ConfirmModal } from './ConfirmModal';
 
 interface InventoryViewProps {
   items: InventoryItem[];
@@ -50,6 +51,8 @@ export function InventoryView({
   const [restockingId, setRestockingId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<{ id: string; name: string; closeForm?: boolean } | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const categories: Array<{ value: InventoryCategory | 'semua'; label: string }> = [
     { value: 'semua', label: tr('Semua', 'All') },
@@ -295,7 +298,7 @@ export function InventoryView({
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder={tr('Contoh: Ayam Segar Halal', 'e.g. Fresh Halal Chicken')}
-                className="w-full px-4 py-2 text-sm border border-[#E2E8F0] rounded-full focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A]"
+                className="w-full px-4 py-2 text-[16px] sm:text-sm border border-[#E2E8F0] rounded-full focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A]"
               />
             </label>
             <label className="block space-y-1">
@@ -303,7 +306,7 @@ export function InventoryView({
               <select
                 value={category}
                 onChange={(e) => setCategory(e.target.value as InventoryCategory)}
-                className="w-full px-4 py-2 text-sm border border-[#E2E8F0] rounded-full bg-white focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A]"
+                className="w-full px-4 py-2 text-[16px] sm:text-sm border border-[#E2E8F0] rounded-full bg-white focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A]"
               >
                 <option value="basah">{tr('Basah', 'Fresh / Wet')}</option>
                 <option value="kering">{tr('Kering', 'Dry Goods')}</option>
@@ -316,7 +319,7 @@ export function InventoryView({
               <select
                 value={unit}
                 onChange={(e) => setUnit(e.target.value as UnitType)}
-                className="w-full px-4 py-2 text-sm border border-[#E2E8F0] rounded-full bg-white focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A]"
+                className="w-full px-4 py-2 text-[16px] sm:text-sm border border-[#E2E8F0] rounded-full bg-white focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A]"
               >
                 {UNITS.map((u) => (
                   <option key={u} value={u}>
@@ -335,7 +338,7 @@ export function InventoryView({
                 required
                 value={stockQty}
                 onChange={(e) => setStockQty(e.target.value)}
-                className="w-full px-4 py-2 text-sm font-mono tabular-nums border border-[#E2E8F0] rounded-full focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A]"
+                className="w-full px-4 py-2 text-[16px] sm:text-sm font-mono tabular-nums border border-[#E2E8F0] rounded-full focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A]"
               />
             </label>
             <label className="block space-y-1">
@@ -347,7 +350,7 @@ export function InventoryView({
                 required
                 value={reorderLevel}
                 onChange={(e) => setReorderLevel(e.target.value)}
-                className="w-full px-4 py-2 text-sm font-mono tabular-nums border border-[#E2E8F0] rounded-full focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A]"
+                className="w-full px-4 py-2 text-[16px] sm:text-sm font-mono tabular-nums border border-[#E2E8F0] rounded-full focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A]"
               />
             </label>
             <label className="block space-y-1">
@@ -359,7 +362,7 @@ export function InventoryView({
                 required
                 value={unitPrice}
                 onChange={(e) => setUnitPrice(e.target.value)}
-                className="w-full px-4 py-2 text-sm font-mono tabular-nums border border-[#E2E8F0] rounded-full focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A]"
+                className="w-full px-4 py-2 text-[16px] sm:text-sm font-mono tabular-nums border border-[#E2E8F0] rounded-full focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A]"
               />
             </label>
             <label className="block space-y-1">
@@ -368,7 +371,7 @@ export function InventoryView({
                 type="date"
                 value={expiryDate}
                 onChange={(e) => setExpiryDate(e.target.value)}
-                className="w-full px-4 py-2 text-sm font-mono border border-[#E2E8F0] rounded-full focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A]"
+                className="w-full px-4 py-2 text-[16px] sm:text-sm font-mono border border-[#E2E8F0] rounded-full focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A]"
               />
             </label>
 
@@ -380,7 +383,7 @@ export function InventoryView({
                 value={supplierName}
                 onChange={(e) => setSupplierName(e.target.value)}
                 placeholder={tr('Contoh: Pasar Borong Selangor', 'e.g. Selangor Wholesale Market')}
-                className="w-full px-4 py-2 text-sm border border-[#E2E8F0] rounded-full focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A]"
+                className="w-full px-4 py-2 text-[16px] sm:text-sm border border-[#E2E8F0] rounded-full focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A]"
               />
             </label>
             <label className="block space-y-1 sm:col-span-2">
@@ -391,7 +394,7 @@ export function InventoryView({
                 value={supplierPhone}
                 onChange={(e) => setSupplierPhone(e.target.value)}
                 placeholder="012-3456789"
-                className="w-full px-4 py-2 text-sm font-mono border border-[#E2E8F0] rounded-full focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A]"
+                className="w-full px-4 py-2 text-[16px] sm:text-sm font-mono border border-[#E2E8F0] rounded-full focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A]"
               />
             </label>
           </div>
@@ -403,24 +406,7 @@ export function InventoryView({
               {editingId && (
                 <button
                   type="button"
-                  onClick={async () => {
-                    if (
-                      window.confirm(
-                        tr(`Padam bahan "${name}"?`, `Delete item "${name}"?`),
-                      )
-                    ) {
-                      try {
-                        await onDeleteItem(editingId);
-                        setShowForm(false);
-                      } catch (error) {
-                        setErrorMsg(
-                          error instanceof Error
-                            ? error.message
-                            : tr('Gagal memadam bahan.', 'Failed to delete item.'),
-                        );
-                      }
-                    }
-                  }}
+                  onClick={() => setPendingDelete({ id: editingId, name, closeForm: true })}
                   className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-red-700 hover:bg-red-50 rounded-full cursor-pointer"
                 >
                   <Trash2 className="w-4 h-4" />
@@ -470,7 +456,7 @@ export function InventoryView({
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder={tr('Cari bahan atau pembekal…', 'Search item or supplier…')}
-          className="px-4 py-2 text-sm bg-white border border-[#E2E8F0] rounded-full w-full sm:w-64 focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A]"
+          className="px-4 py-2 text-[16px] sm:text-sm bg-white border border-[#E2E8F0] rounded-full w-full sm:w-64 focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A]"
         />
       </div>
 
@@ -537,37 +523,77 @@ export function InventoryView({
                   onClick={() => {
                     if (isOpen) setSwipedId(null);
                   }}
-                  className={`relative bg-white p-4 transition-transform duration-200 ease-out flex items-start justify-between gap-3 ${
+                  className={`relative bg-white p-4 transition-transform duration-200 ease-out space-y-3 ${
                     isOpen ? '-translate-x-[156px]' : 'translate-x-0'
                   }`}
                 >
-                  <div className="min-w-0 space-y-1">
-                    <p className="font-semibold text-[#1C1917] text-sm truncate">{it.name}</p>
-                    <p className="text-xs text-slate-500">
-                      {categoryLabel(it.category)}
-                      {it.supplierName ? ` · ${it.supplierName}` : ''}
-                    </p>
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs pt-0.5">
-                      <span className={isLow ? 'font-medium text-[#EA580C]' : 'font-medium text-[#15803D]'}>
-                        {isLow ? tr('Stok rendah', 'Low stock') : tr('Mencukupi', 'Healthy')}
-                      </span>
-                      {it.expiryDate && (
-                        <span className={isExpiring ? 'text-red-700 font-medium' : 'text-slate-500'}>
-                          · {formatShortDate(it.expiryDate, lang)}
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0 space-y-1">
+                      <p className="font-semibold text-[#1C1917] text-sm truncate">{it.name}</p>
+                      <p className="text-xs text-slate-500">
+                        {categoryLabel(it.category)}
+                        {it.supplierName ? ` · ${it.supplierName}` : ''}
+                      </p>
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs pt-0.5">
+                        <span className={isLow ? 'font-medium text-[#EA580C]' : 'font-medium text-[#15803D]'}>
+                          {isLow ? tr('Stok rendah', 'Low stock') : tr('Mencukupi', 'Healthy')}
                         </span>
-                      )}
+                        {it.expiryDate && (
+                          <span className={isExpiring ? 'text-red-700 font-medium' : 'text-slate-500'}>
+                            · {formatShortDate(it.expiryDate, lang)}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0 space-y-0.5">
+                      <p className="font-mono font-semibold text-sm text-[#1C1917] tabular-nums">
+                        {it.stockQty} {it.unit}
+                      </p>
+                      <p className="font-mono text-xs text-slate-500 tabular-nums">
+                        {formatRM(it.unitPrice)}/{it.unit}
+                      </p>
                     </div>
                   </div>
-                  <div className="text-right shrink-0 space-y-0.5">
-                    <p className="font-mono font-semibold text-sm text-[#1C1917] tabular-nums">
-                      {it.stockQty} {it.unit}
-                    </p>
-                    <p className="font-mono text-xs text-slate-500 tabular-nums">
-                      {formatRM(it.unitPrice)}/{it.unit}
-                    </p>
-                    <p className="text-[10px] text-slate-400 pt-1">
-                      {tr('← Leret', '← Swipe')}
-                    </p>
+
+                  {/* Always-visible mobile quick actions (no hidden swipe required) */}
+                  <div className="pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      disabled={restockingId === it.id}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleQuickRestock(it);
+                      }}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-[#15803D] bg-[#F0FDF4] border border-emerald-200 rounded-full cursor-pointer disabled:opacity-60"
+                    >
+                      <RefreshCw className={`w-3 h-3 ${restockingId === it.id ? 'animate-spin' : ''}`} />
+                      {tr('+ Tambah Stok', '+ Restock')}
+                    </button>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSwipedId(null);
+                          openEdit(it);
+                        }}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-full cursor-pointer"
+                      >
+                        <Edit3 className="w-3 h-3" />
+                        {tr('Edit', 'Edit')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setPendingDelete({ id: it.id, name: it.name });
+                        }}
+                        aria-label={tr('Padam bahan', 'Delete item')}
+                        className="p-1.5 text-slate-400 hover:text-red-600 rounded-full hover:bg-red-50 cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -653,15 +679,7 @@ export function InventoryView({
                           <Edit3 className="w-4 h-4" />
                         </button>
                         <button
-                          onClick={() => {
-                            if (
-                              window.confirm(
-                                tr(`Padam bahan "${it.name}"?`, `Delete item "${it.name}"?`),
-                              )
-                            ) {
-                              void onDeleteItem(it.id);
-                            }
-                          }}
+                          onClick={() => setPendingDelete({ id: it.id, name: it.name })}
                           className="p-1.5 text-slate-400 hover:text-red-600 rounded hover:bg-red-50 cursor-pointer"
                           aria-label={tr('Padam bahan', 'Delete item')}
                         >
@@ -686,6 +704,46 @@ export function InventoryView({
       >
         <Plus className="w-6 h-6" />
       </button>
+
+      <ConfirmModal
+        open={pendingDelete !== null}
+        title={tr('Padam Bahan?', 'Delete Item?')}
+        description={
+          pendingDelete
+            ? tr(
+                `Adakah anda pasti mahu memadam "${pendingDelete.name}" daripada stok dapur?`,
+                `Are you sure you want to delete "${pendingDelete.name}" from kitchen stock?`,
+              )
+            : ''
+        }
+        confirmLabel={tr('Ya, Padam', 'Delete')}
+        loading={deleting}
+        onCancel={() => {
+          if (!deleting) setPendingDelete(null);
+        }}
+        onConfirm={async () => {
+          if (!pendingDelete) return;
+          setDeleting(true);
+          try {
+            await onDeleteItem(pendingDelete.id);
+            if (pendingDelete.closeForm) setShowForm(false);
+            setPendingDelete(null);
+          } catch (error) {
+            const msg =
+              error instanceof Error
+                ? error.message
+                : tr('Gagal memadam bahan.', 'Failed to delete item.');
+            if (pendingDelete.closeForm) {
+              setErrorMsg(msg);
+            } else {
+              setActionError(msg);
+            }
+            setPendingDelete(null);
+          } finally {
+            setDeleting(false);
+          }
+        }}
+      />
     </div>
   );
 }

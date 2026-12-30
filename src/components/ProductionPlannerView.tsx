@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
-import { CloudRain, CalendarDays, RefreshCw, Sparkles, CheckCircle2, Trash2, Plus } from 'lucide-react';
+import { AlertTriangle, CloudRain, CalendarDays, RefreshCw, Sparkles, CheckCircle2, Trash2, Plus } from 'lucide-react';
+import { fetchWithFirebaseAuth } from '../lib/authFetch';
 import { useLanguage } from '../lib/i18n';
 import { formatRM, formatShortDate, todayISO } from '../lib/malaysia';
 import type {
@@ -7,6 +8,7 @@ import type {
   DailyLog,
   ForecastRecommendation,
   MenuItem,
+  ProductionLogResult,
   UserProfile,
   WeatherInfo,
 } from '../types';
@@ -30,7 +32,7 @@ interface ProductionPlannerViewProps {
     weatherNote: string;
     calendarTag: string;
     deductStock: boolean;
-  }) => Promise<{ deductedCount: number }>;
+  }) => Promise<ProductionLogResult>;
   onDeleteLog: (id: string) => Promise<void>;
 }
 
@@ -60,6 +62,7 @@ export function ProductionPlannerView({
   const [deductStock, setDeductStock] = useState(true);
   const [logSaving, setLogSaving] = useState(false);
   const [logNotice, setLogNotice] = useState<string | null>(null);
+  const [logWarning, setLogWarning] = useState<string[]>([]);
   const [logError, setLogError] = useState<string | null>(null);
 
   const activeForecast = forecasts[0] || null;
@@ -98,37 +101,42 @@ export function ProductionPlannerView({
 
       const menuHistory = menus.slice(0, 15).map((m) => {
         const mLogs = logs.filter((l) => l.menuId === m.id);
+        const logCount = mLogs.length;
         const avgSold =
-          mLogs.length > 0
-            ? mLogs.reduce((s, l) => s + l.soldQty, 0) / mLogs.length
-            : m.yieldServings;
+          logCount > 0 ? mLogs.reduce((s, l) => s + l.soldQty, 0) / logCount : null;
         const avgWaste =
-          mLogs.length > 0 ? mLogs.reduce((s, l) => s + l.wasteQty, 0) / mLogs.length : 0;
+          logCount > 0 ? mLogs.reduce((s, l) => s + l.wasteQty, 0) / logCount : null;
         return {
           id: m.id.slice(0, 128),
           name: m.name.trim().slice(0, 100),
           sellingPrice: Math.max(0, Number(m.sellingPrice) || 0),
           costPerServing: Math.max(0, Number(m.costPerServing) || 0),
-          avgSold: Math.max(0, Number(avgSold) || 0),
-          avgWaste: Math.max(0, Number(avgWaste) || 0),
+          yieldServings: Math.max(1, Math.min(10000, Math.round(Number(m.yieldServings) || 1))),
+          logCount,
+          avgSold,
+          avgWaste,
         };
       });
 
-      const resp = await fetch('/api/ai/forecast', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          lang,
-          date: dateStr,
-          shopName: profile.shopName.slice(0, 100),
-          businessType: profile.businessType,
-          locationCity: (weather?.location || profile.locationCity).slice(0, 80),
-          weatherSummary: weatherSummary.slice(0, 200),
-          calendarContext: calendarContext.slice(0, 200),
-          specialEvent: specialEvent.trim().slice(0, 160) || undefined,
-          menus: menuHistory,
-        }),
-      });
+      const resp = await fetchWithFirebaseAuth(
+        '/api/ai/forecast',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            lang,
+            date: dateStr,
+            shopName: profile.shopName.slice(0, 100),
+            businessType: profile.businessType,
+            locationCity: (weather?.location || profile.locationCity).slice(0, 80),
+            weatherSummary: weatherSummary.slice(0, 200),
+            isLiveWeather: Boolean(weather),
+            calendarContext: calendarContext.slice(0, 200),
+            specialEvent: specialEvent.trim().slice(0, 160) || undefined,
+            menus: menuHistory,
+          }),
+        },
+        lang,
+      );
       let data: {
         summaryNote?: string;
         recommendations?: ForecastRecommendation[];
@@ -173,6 +181,7 @@ export function ProductionPlannerView({
 
     setLogSaving(true);
     setLogNotice(null);
+    setLogWarning([]);
     setLogError(null);
     try {
       const result = await onRecordLog({
@@ -193,6 +202,25 @@ export function ProductionPlannerView({
             )
           : tr('Rekod jualan & lebihan harian berjaya disimpan.', 'Daily sales & leftover log saved.'),
       );
+
+      const warnings: string[] = [];
+      for (const sh of result.shortages) {
+        warnings.push(
+          tr(
+            `Stok tidak cukup — ${sh.itemName}: perlu ${sh.required} ${sh.unit}, baki ${sh.available} ${sh.unit} (kurang ${sh.shortfall} ${sh.unit}; ditetapkan ke 0).`,
+            `Stock shortage — ${sh.itemName}: needed ${sh.required} ${sh.unit}, available ${sh.available} ${sh.unit} (short ${sh.shortfall} ${sh.unit}; set to 0).`,
+          ),
+        );
+      }
+      for (const mm of result.unitMismatches) {
+        warnings.push(
+          tr(
+            `Tolakan dilangkau — ${mm.ingredientName}: unit resipi (${mm.recipeUnit}) tidak serasi dengan unit stok (${mm.stockUnit}).`,
+            `Deduction skipped — ${mm.ingredientName}: recipe unit (${mm.recipeUnit}) is incompatible with stock unit (${mm.stockUnit}).`,
+          ),
+        );
+      }
+      setLogWarning(warnings);
     } catch (error) {
       setLogError(error instanceof Error ? error.message : tr('Gagal menyimpan rekod.', 'Failed to save log.'));
     } finally {
@@ -203,6 +231,7 @@ export function ProductionPlannerView({
   async function handleDeleteLog(id: string) {
     setLogError(null);
     setLogNotice(null);
+    setLogWarning([]);
     try {
       await onDeleteLog(id);
     } catch (error) {
@@ -290,7 +319,7 @@ export function ProductionPlannerView({
               value={specialEvent}
               onChange={(e) => setSpecialEvent(e.target.value)}
               placeholder={tr('Contoh: Ada pasar malam berdekatan petang ini', 'e.g. Night market nearby this evening')}
-              className="w-full px-4 py-2.5 text-sm border border-[#E2E8F0] rounded-full focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A]"
+              className="w-full px-4 py-2.5 text-[16px] sm:text-sm border border-[#E2E8F0] rounded-full focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A]"
             />
           </label>
           <button
@@ -317,12 +346,76 @@ export function ProductionPlannerView({
               <p className="text-xs text-slate-500">
                 {tr('Cadangan terkini', 'Latest plan')} · {formatShortDate(activeForecast.date, lang)} · {activeForecast.weatherSummary}
               </p>
-              <p className="text-sm font-medium text-[#0F172A] leading-relaxed">
+              <p className="text-[11px] font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-1.5 inline-block">
+                {tr(
+                  'Anggaran AI sahaja — bukan jaminan jualan. Sila laras mengikut keadaan semasa gerai anda.',
+                  'AI estimate only — not guaranteed sales. Adjust based on live stall conditions.',
+                )}
+              </p>
+              <p className="text-sm font-medium text-[#0F172A] leading-relaxed pt-1">
                 {activeForecast.summaryNote}
               </p>
             </div>
 
-            <div className="overflow-x-auto border border-[#E2E8F0] rounded-xl">
+            {/* Mobile Forecast Cards */}
+            <div className="md:hidden space-y-3">
+              {activeForecast.recommendations.map((rec) => {
+                const hasLogsForMenu = logs.some((l) => l.menuId === rec.menuId);
+                return (
+                  <div
+                    key={rec.menuId}
+                    className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-2xl p-4 space-y-2.5"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <p className="font-semibold text-sm text-[#1C1917] leading-snug">
+                        {rec.menuName}
+                      </p>
+                      <span
+                        className={`text-xs font-semibold shrink-0 ${
+                          rec.wasteRisk === 'tinggi'
+                            ? 'text-red-700'
+                            : rec.wasteRisk === 'sederhana'
+                            ? 'text-[#EA580C]'
+                            : 'text-[#15803D]'
+                        }`}
+                      >
+                        {tr('Risiko:', 'Risk:')} {riskLabel(rec.wasteRisk)}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3 pt-1 border-t border-slate-200/70">
+                      <div>
+                        <p className="text-[11px] text-slate-500">{tr('Biasa Masak', 'Baseline')}</p>
+                        <p className="font-mono text-sm font-semibold tabular-nums text-slate-700">
+                          {rec.baselineQty === 0 && !hasLogsForMenu ? (
+                            <span className="font-sans text-xs font-normal italic text-slate-400">
+                              {tr('Tiada sejarah', 'No history')}
+                            </span>
+                          ) : (
+                            rec.baselineQty
+                          )}
+                        </p>
+                      </div>
+                      <div className="text-right">
+                        <p className="text-[11px] text-slate-500">{tr('Cadangan AI', 'AI Target')}</p>
+                        <p className="font-mono text-lg font-bold tabular-nums text-[#15803D]">
+                          {rec.recommendedQty}
+                        </p>
+                      </div>
+                    </div>
+
+                    {rec.reason && (
+                      <p className="text-xs text-slate-600 leading-relaxed pt-1 border-t border-slate-200/70">
+                        {rec.reason}
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Desktop Forecast Table */}
+            <div className="hidden md:block overflow-x-auto border border-[#E2E8F0] rounded-xl">
               <table className="w-full text-sm">
                 <thead className="bg-[#F8FAFC] text-xs text-slate-600 border-b border-[#E2E8F0]">
                   <tr>
@@ -334,11 +427,19 @@ export function ProductionPlannerView({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {activeForecast.recommendations.map((rec) => (
+                  {activeForecast.recommendations.map((rec) => {
+                    const hasLogsForMenu = logs.some((l) => l.menuId === rec.menuId);
+                    return (
                     <tr key={rec.menuId}>
                       <td className="px-4 py-3 font-medium text-[#1C1917]">{rec.menuName}</td>
                       <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-500">
-                        {rec.baselineQty}
+                        {rec.baselineQty === 0 && !hasLogsForMenu ? (
+                          <span className="font-sans text-xs italic text-slate-400">
+                            {tr('Tiada sejarah', 'No history')}
+                          </span>
+                        ) : (
+                          rec.baselineQty
+                        )}
                       </td>
                       <td className="px-4 py-3 text-right font-mono tabular-nums font-bold text-[#15803D]">
                         {rec.recommendedQty}
@@ -358,7 +459,8 @@ export function ProductionPlannerView({
                       </td>
                       <td className="px-4 py-3 text-xs text-slate-600">{rec.reason}</td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -397,7 +499,7 @@ export function ProductionPlannerView({
               value={logMenuId || menus[0]?.id || ''}
               onChange={(e) => setLogMenuId(e.target.value)}
               disabled={menus.length === 0}
-              className="w-full px-4 py-2.5 text-sm border border-[#E2E8F0] rounded-full bg-white focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A]"
+              className="w-full px-4 py-2.5 text-[16px] sm:text-sm border border-[#E2E8F0] rounded-full bg-white focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A]"
             >
               {menus.map((m) => (
                 <option key={m.id} value={m.id}>
@@ -414,7 +516,7 @@ export function ProductionPlannerView({
               value={logDate}
               onChange={(e) => setLogDate(e.target.value)}
               required
-              className="w-full px-4 py-2.5 text-sm font-mono border border-[#E2E8F0] rounded-full focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A]"
+              className="w-full px-4 py-2.5 text-[16px] sm:text-sm font-mono border border-[#E2E8F0] rounded-full focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A]"
             />
           </label>
 
@@ -437,7 +539,7 @@ export function ProductionPlannerView({
                     setWasteQty(String(Math.max(0, c - s)));
                   }
                 }}
-                className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-[#E2E8F0] rounded-full focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A]"
+                className="w-full px-3 py-2 text-[16px] sm:text-sm font-mono tabular-nums border border-[#E2E8F0] rounded-full focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A]"
               />
             </label>
             <label className="block space-y-1">
@@ -453,7 +555,7 @@ export function ProductionPlannerView({
                   setSoldQty(String(s));
                   setWasteQty(String(Math.max(0, c - s)));
                 }}
-                className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-[#E2E8F0] rounded-full focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A]"
+                className="w-full px-3 py-2 text-[16px] sm:text-sm font-mono tabular-nums border border-[#E2E8F0] rounded-full focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A]"
               />
             </label>
             <label className="block space-y-1">
@@ -470,7 +572,7 @@ export function ProductionPlannerView({
                   const w = Math.max(0, Math.min(maxWaste, Number(e.target.value) || 0));
                   setWasteQty(String(w));
                 }}
-                className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-[#E2E8F0] rounded-full focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A]"
+                className="w-full px-3 py-2 text-[16px] sm:text-sm font-mono tabular-nums border border-[#E2E8F0] rounded-full focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A]"
               />
             </label>
           </div>
@@ -508,6 +610,25 @@ export function ProductionPlannerView({
             <p role="status" className="text-xs text-[#15803D] bg-[#F0FDF4] border border-emerald-200 rounded-xl px-3 py-2">
               {logNotice}
             </p>
+          )}
+          {logWarning.length > 0 && (
+            <div
+              role="alert"
+              className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2.5 space-y-1.5"
+            >
+              <p className="font-semibold inline-flex items-center gap-1.5">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-700" />
+                {tr(
+                  'Perhatian: Semak baki stok / unit bahan',
+                  'Attention: Check stock balance / ingredient units',
+                )}
+              </p>
+              <ul className="list-disc list-inside space-y-0.5 text-amber-800">
+                {logWarning.map((msg, i) => (
+                  <li key={i}>{msg}</li>
+                ))}
+              </ul>
+            </div>
           )}
         </form>
 

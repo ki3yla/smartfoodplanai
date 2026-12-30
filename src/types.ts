@@ -119,6 +119,27 @@ export interface WeatherInfo {
   calendarTags: string[];
 }
 
+export interface StockShortage {
+  itemId: string;
+  itemName: string;
+  unit: UnitType;
+  required: number;
+  available: number;
+  shortfall: number;
+}
+
+export interface StockUnitMismatch {
+  ingredientName: string;
+  recipeUnit: UnitType;
+  stockUnit: UnitType;
+}
+
+export interface ProductionLogResult {
+  deductedCount: number;
+  shortages: StockShortage[];
+  unitMismatches: StockUnitMismatch[];
+}
+
 export type AppTab =
   | 'ringkasan'
   | 'perancang'

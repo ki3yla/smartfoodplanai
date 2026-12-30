@@ -6,6 +6,7 @@ import {
   getDocs,
   limit,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -13,13 +14,17 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from './firebase';
-import { MENU_IMAGES, offsetDateISO, sanitizeId, todayISO } from './malaysia';
+import { convertUnitQty, MENU_IMAGES, offsetDateISO, sanitizeId, todayISO } from './malaysia';
 import type {
   AiForecast,
   ChatMessage,
   DailyLog,
   InventoryItem,
   MenuItem,
+  ProductionLogResult,
+  RecipeIngredient,
+  StockShortage,
+  StockUnitMismatch,
   UserProfile,
 } from '../types';
 
@@ -197,6 +202,19 @@ export async function listDailyLogs(uid: string): Promise<DailyLog[]> {
   }
 }
 
+function resolveInventoryMatch(
+  ing: RecipeIngredient,
+  inventory: InventoryItem[],
+): InventoryItem | undefined {
+  if (ing.inventoryItemId) {
+    return inventory.find((it) => it.id === ing.inventoryItemId);
+  }
+  const normalizedName = ing.name.trim().toLowerCase();
+  if (!normalizedName) return undefined;
+  const matches = inventory.filter((it) => it.name.trim().toLowerCase() === normalizedName);
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
 export async function recordDailyProductionLog(
   uid: string,
   menu: MenuItem,
@@ -210,7 +228,7 @@ export async function recordDailyProductionLog(
     calendarTag?: string;
     deductStock: boolean;
   },
-): Promise<{ deductedCount: number }> {
+): Promise<ProductionLogResult> {
   const logId = sanitizeId('log');
   const cookedQty = Math.max(0, Math.round(params.cookedQty));
   const soldQty = Math.max(0, Math.min(cookedQty, Math.round(params.soldQty)));
@@ -220,55 +238,99 @@ export async function recordDailyProductionLog(
   const profit = Number((revenue - totalCost).toFixed(2));
 
   try {
-    const batch = writeBatch(db);
-    batch.set(doc(db, 'dailyLogs', logId), {
-      ownerId: uid,
-      date: params.date,
-      menuId: menu.id,
-      menuName: menu.name.slice(0, 100),
-      cookedQty,
-      soldQty,
-      wasteQty,
-      unitCost: Number(menu.costPerServing.toFixed(2)),
-      unitPrice: Number(menu.sellingPrice.toFixed(2)),
-      revenue,
-      totalCost,
-      profit,
-      weatherNote: (params.weatherNote || '').slice(0, 120),
-      calendarTag: (params.calendarTag || '').slice(0, 80),
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    const shouldDeduct = params.deductStock && menu.yieldServings > 0 && cookedQty > 0;
+    const matchedIngs = shouldDeduct
+      ? menu.ingredients
+          .map((ing) => ({ ing, inv: resolveInventoryMatch(ing, inventory) }))
+          .filter((entry): entry is { ing: RecipeIngredient; inv: InventoryItem } => Boolean(entry.inv))
+      : [];
+    const uniqueInvIds = Array.from(new Set(matchedIngs.map((entry) => entry.inv.id)));
 
-    let deductedCount = 0;
-    if (params.deductStock && menu.yieldServings > 0 && cookedQty > 0) {
-      const ratio = cookedQty / menu.yieldServings;
-      const updatedMap = new Map<string, number>();
-
-      for (const ing of menu.ingredients) {
-        const match =
-          (ing.inventoryItemId
-            ? inventory.find((it) => it.id === ing.inventoryItemId)
-            : undefined) ||
-          inventory.find((it) => it.name.toLowerCase() === ing.name.toLowerCase());
-        if (!match) continue;
-        const currentQty = updatedMap.has(match.id) ? updatedMap.get(match.id)! : match.stockQty;
-        const deductAmount = ing.qty * ratio;
-        const nextQty = Math.max(0, Number((currentQty - deductAmount).toFixed(2)));
-        updatedMap.set(match.id, nextQty);
+    return await runTransaction(db, async (tx) => {
+      // Read all unique inventory documents before issuing any writes.
+      const freshItems = new Map<string, InventoryItem>();
+      for (const invId of uniqueInvIds) {
+        const snap = await tx.get(doc(db, 'inventory', invId));
+        if (snap.exists()) {
+          freshItems.set(invId, { id: snap.id, ...(snap.data() as Omit<InventoryItem, 'id'>) });
+        }
       }
 
-      for (const [invId, nextQty] of updatedMap.entries()) {
-        batch.update(doc(db, 'inventory', invId), {
+      const shortages: StockShortage[] = [];
+      const unitMismatches: StockUnitMismatch[] = [];
+      const requiredMap = new Map<string, { item: InventoryItem; required: number }>();
+
+      if (shouldDeduct) {
+        const ratio = cookedQty / menu.yieldServings;
+        for (const { ing, inv } of matchedIngs) {
+          const freshInv = freshItems.get(inv.id);
+          if (!freshInv) continue;
+          const rawRequired = Math.max(0, (Number(ing.qty) || 0) * ratio);
+          if (rawRequired <= 0) continue;
+
+          const converted = convertUnitQty(rawRequired, ing.unit, freshInv.unit);
+          if (converted === null) {
+            unitMismatches.push({
+              ingredientName: ing.name,
+              recipeUnit: ing.unit,
+              stockUnit: freshInv.unit,
+            });
+            continue;
+          }
+
+          const existing = requiredMap.get(freshInv.id);
+          const nextRequired = Number(((existing?.required || 0) + converted).toPrecision(12));
+          requiredMap.set(freshInv.id, { item: freshInv, required: nextRequired });
+        }
+      }
+
+      tx.set(doc(db, 'dailyLogs', logId), {
+        ownerId: uid,
+        date: params.date,
+        menuId: menu.id,
+        menuName: menu.name.slice(0, 100),
+        cookedQty,
+        soldQty,
+        wasteQty,
+        unitCost: Number(menu.costPerServing.toFixed(2)),
+        unitPrice: Number(menu.sellingPrice.toFixed(2)),
+        revenue,
+        totalCost,
+        profit,
+        weatherNote: (params.weatherNote || '').slice(0, 120),
+        calendarTag: (params.calendarTag || '').slice(0, 80),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      let deductedCount = 0;
+      for (const [invId, { item, required }] of requiredMap.entries()) {
+        if (required <= 0) continue;
+        const available = Math.max(0, Number(item.stockQty) || 0);
+        let nextQty: number;
+        if (required > available + 1e-9) {
+          shortages.push({
+            itemId: invId,
+            itemName: item.name,
+            unit: item.unit,
+            required: Number(required.toFixed(3)),
+            available: Number(available.toFixed(3)),
+            shortfall: Number((required - available).toFixed(3)),
+          });
+          nextQty = 0;
+        } else {
+          nextQty = Math.max(0, Number((available - required).toFixed(3)));
+        }
+
+        tx.update(doc(db, 'inventory', invId), {
           stockQty: nextQty,
           updatedAt: serverTimestamp(),
         });
         deductedCount += 1;
       }
-    }
 
-    await batch.commit();
-    return { deductedCount };
+      return { deductedCount, shortages, unitMismatches };
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `dailyLogs/${logId}`);
   }
