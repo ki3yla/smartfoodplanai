@@ -416,7 +416,7 @@ export function LandingPage({
               style={{ animationDelay: '120ms' }}
             >
               <h1
-                className={`[font-family:monospace] italic font-bold tracking-tight text-white [text-wrap:balance] lg:text-[70px] lg:leading-[59.6px] lg:h-[101.18752px] ${
+                className={`[font-family:monospace] italic font-bold tracking-tight text-white [text-wrap:balance] w-[275.906px] h-[59px] lg:w-auto lg:text-[70px] lg:leading-[59.6px] lg:h-[101.18752px] ${
                   mobileStep === 'welcome'
                     ? 'text-[40px] leading-[36px] sm:text-[56px] sm:leading-[50px]'
                     : 'text-[30px] leading-[32px] sm:text-[38px] sm:leading-[38px]'
@@ -444,7 +444,7 @@ export function LandingPage({
                 mobileStep === 'welcome' ? 'block' : 'hidden lg:block'
               } relative z-10 w-[258px] sm:w-[278px] mx-auto animate-hero-phone will-change-transform group`}
             >
-              <div className="h-[400.25px] rounded-t-[36px] bg-[#110F0E] border-[6px] border-b-0 border-[#383330] shadow-[0_24px_60px_rgba(0,0,0,0.65)] overflow-hidden transition-transform duration-500 ease-out group-hover:-translate-y-2 group-hover:scale-[1.02]">
+              <div className="w-[266px] h-[423.25px] lg:w-full lg:h-[400.25px] rounded-t-[36px] bg-[#110F0E] border-[6px] border-b-0 border-[#383330] shadow-[0_24px_60px_rgba(0,0,0,0.65)] overflow-hidden transition-transform duration-500 ease-out group-hover:-translate-y-2 group-hover:scale-[1.02]">
                 <div className="h-[182.75px] bg-white pt-2.5 px-4 pb-3">
                   <div className="w-16 h-4 bg-[#110F0E] rounded-full mx-auto mb-3" />
                   <div className="flex items-start justify-between text-left gap-2">
