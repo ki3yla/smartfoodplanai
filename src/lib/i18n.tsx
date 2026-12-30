@@ -9,7 +9,7 @@ interface LanguageContextValue {
   tr: (ms: string, en: string) => string;
 }
 
-const STORAGE_KEY = 'smart_foodplan_lang';
+const STORAGE_KEY = 'smart_foodplan_lang_v2';
 
 const LanguageContext = createContext<LanguageContextValue | null>(null);
 
@@ -17,9 +17,9 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
   const [lang, setLangState] = useState<Lang>(() => {
     try {
       const saved = window.localStorage.getItem(STORAGE_KEY);
-      return saved === 'en' ? 'en' : 'ms';
+      return saved === 'ms' ? 'ms' : 'en';
     } catch {
-      return 'ms';
+      return 'en';
     }
   });
 

@@ -187,6 +187,19 @@ export function MenuCostingView({
   }
 
   async function handleGenerateAiTip(menu: MenuItem) {
+    const validIngredients = (menu.ingredients || [])
+      .filter((i) => i.name && i.name.trim().length > 0)
+      .slice(0, 25);
+    if (validIngredients.length === 0) {
+      setErrorMsg(
+        tr(
+          'Sila tambah sekurang-kurangnya satu bahan mentah dalam resipi menu ini sebelum meminta tip AI.',
+          'Please add at least one ingredient to this menu recipe before asking for an AI tip.',
+        ),
+      );
+      return;
+    }
+
     setTipLoadingId(menu.id);
     setErrorMsg(null);
     try {
@@ -195,24 +208,34 @@ export function MenuCostingView({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           lang,
-          menuName: menu.name,
-          sellingPrice: menu.sellingPrice,
-          yieldServings: menu.yieldServings,
-          targetMarginPct,
-          ingredients: menu.ingredients.map((i) => ({
-            name: i.name,
-            qty: i.qty,
-            unit: i.unit,
-            unitPrice: i.unitPrice,
+          menuName: menu.name.trim().slice(0, 100),
+          sellingPrice: Math.max(0, Number(menu.sellingPrice) || 0),
+          yieldServings: Math.max(1, Number(menu.yieldServings) || 1),
+          targetMarginPct: Math.min(95, Math.max(0, Number(targetMarginPct) || 40)),
+          ingredients: validIngredients.map((i) => ({
+            name: i.name.trim().slice(0, 100),
+            qty: Math.max(0, Number(i.qty) || 0),
+            unit: (i.unit || 'unit').slice(0, 30),
+            unitPrice: Math.max(0, Number(i.unitPrice) || 0),
           })),
         }),
       });
-      const data = (await resp.json()) as {
+      let data: {
         tip?: string;
         biggestCostIngredient?: string;
         suggestedPrice?: number;
         error?: string;
-      };
+      } = {};
+      try {
+        data = (await resp.json()) as typeof data;
+      } catch {
+        throw new Error(
+          tr(
+            'Pelayan AI menghantar respons tidak sah. Sila cuba lagi.',
+            'The AI server returned an unexpected response. Please try again.',
+          ),
+        );
+      }
       if (!resp.ok) {
         throw new Error(data.error || tr('Gagal mendapatkan cadangan AI.', 'Failed to get AI cost tip.'));
       }
@@ -560,6 +583,9 @@ export function MenuCostingView({
                       src={menu.imageUrl}
                       alt={menu.name}
                       referrerPolicy="no-referrer"
+                      onError={(e) => {
+                        e.currentTarget.style.display = 'none';
+                      }}
                       className="w-full h-full object-cover"
                     />
                   </div>

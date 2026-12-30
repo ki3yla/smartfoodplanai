@@ -3,6 +3,7 @@ import { Plus, Trash2, Edit3, Copy, Check, AlertTriangle, X, RefreshCw } from 'l
 import { useLanguage } from '../lib/i18n';
 import {
   buildWhatsappRestockMessage,
+  copyTextToClipboard,
   daysUntil,
   formatRM,
   formatShortDate,
@@ -46,6 +47,8 @@ export function InventoryView({
   const [supplierName, setSupplierName] = useState('');
   const [supplierPhone, setSupplierPhone] = useState('');
   const [saving, setSaving] = useState(false);
+  const [restockingId, setRestockingId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const categories: Array<{ value: InventoryCategory | 'semua'; label: string }> = [
@@ -140,29 +143,51 @@ export function InventoryView({
   }
 
   async function handleCopyWhatsapp() {
+    setActionError(null);
     const msg = buildWhatsappRestockMessage(shopName, items, lang);
-    await navigator.clipboard.writeText(msg);
-    setCopiedWa(true);
-    window.setTimeout(() => setCopiedWa(false), 2400);
+    const copied = await copyTextToClipboard(msg);
+    if (copied) {
+      setCopiedWa(true);
+      window.setTimeout(() => setCopiedWa(false), 2400);
+    } else {
+      setActionError(
+        tr(
+          'Tidak dapat menyalin mesej secara automatik. Sila cuba lagi atau salin secara manual.',
+          'Could not copy the message automatically. Please try again.',
+        ),
+      );
+    }
   }
 
   async function handleQuickRestock(it: InventoryItem) {
-    const bump = Math.max(1, Math.ceil(it.reorderLevel));
-    await onSaveItem(
-      {
-        name: it.name,
-        category: it.category,
-        unit: it.unit,
-        stockQty: Number((it.stockQty + bump).toFixed(2)),
-        reorderLevel: it.reorderLevel,
-        unitPrice: it.unitPrice,
-        expiryDate: it.expiryDate || '',
-        supplierName: it.supplierName || '',
-        supplierPhone: it.supplierPhone || '',
-      },
-      it.id,
-    );
-    setSwipedId(null);
+    setActionError(null);
+    setRestockingId(it.id);
+    try {
+      const bump = Math.max(1, Math.ceil(it.reorderLevel));
+      await onSaveItem(
+        {
+          name: it.name,
+          category: it.category,
+          unit: it.unit,
+          stockQty: Number((it.stockQty + bump).toFixed(2)),
+          reorderLevel: it.reorderLevel,
+          unitPrice: it.unitPrice,
+          expiryDate: it.expiryDate || '',
+          supplierName: it.supplierName || '',
+          supplierPhone: it.supplierPhone || '',
+        },
+        it.id,
+      );
+      setSwipedId(null);
+    } catch (error) {
+      setActionError(
+        error instanceof Error
+          ? error.message
+          : tr('Gagal menambah stok. Sila cuba lagi.', 'Failed to restock item. Please try again.'),
+      );
+    } finally {
+      setRestockingId(null);
+    }
   }
 
   return (
@@ -201,6 +226,12 @@ export function InventoryView({
           </button>
         </div>
       </div>
+
+      {actionError && (
+        <div role="alert" className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-xl px-4 py-2.5">
+          {actionError}
+        </div>
+      )}
 
       {(lowStockItems.length > 0 || expiringItems.length > 0) && (
         <div className="grid sm:grid-cols-2 gap-4">
@@ -367,21 +398,52 @@ export function InventoryView({
 
           {errorMsg && <p className="text-sm text-red-700">{errorMsg}</p>}
 
-          <div className="flex justify-end gap-3 pt-2">
-            <button
-              type="button"
-              onClick={() => setShowForm(false)}
-              className="px-5 py-2 text-sm text-slate-700 hover:bg-slate-100 rounded-full cursor-pointer"
-            >
-              {tr('Batal', 'Cancel')}
-            </button>
-            <button
-              type="submit"
-              disabled={saving}
-              className="px-6 py-2 text-sm font-semibold bg-gradient-to-r from-[#16A34A] to-[#F97316] text-white rounded-full hover:opacity-95 disabled:opacity-60 cursor-pointer"
-            >
-              {saving ? tr('Menyimpan…', 'Saving…') : tr('Simpan Bahan', 'Save Item')}
-            </button>
+          <div className="flex items-center justify-between gap-3 pt-2">
+            <div>
+              {editingId && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (
+                      window.confirm(
+                        tr(`Padam bahan "${name}"?`, `Delete item "${name}"?`),
+                      )
+                    ) {
+                      try {
+                        await onDeleteItem(editingId);
+                        setShowForm(false);
+                      } catch (error) {
+                        setErrorMsg(
+                          error instanceof Error
+                            ? error.message
+                            : tr('Gagal memadam bahan.', 'Failed to delete item.'),
+                        );
+                      }
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-red-700 hover:bg-red-50 rounded-full cursor-pointer"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  {tr('Padam', 'Delete')}
+                </button>
+              )}
+            </div>
+            <div className="flex justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => setShowForm(false)}
+                className="px-5 py-2 text-sm text-slate-700 hover:bg-slate-100 rounded-full cursor-pointer"
+              >
+                {tr('Batal', 'Cancel')}
+              </button>
+              <button
+                type="submit"
+                disabled={saving}
+                className="px-6 py-2 text-sm font-semibold bg-gradient-to-r from-[#16A34A] to-[#F97316] text-white rounded-full hover:opacity-95 disabled:opacity-60 cursor-pointer"
+              >
+                {saving ? tr('Menyimpan…', 'Saving…') : tr('Simpan Bahan', 'Save Item')}
+              </button>
+            </div>
           </div>
         </form>
       )}
@@ -437,11 +499,12 @@ export function InventoryView({
                 <div className="absolute inset-y-0 right-0 flex items-stretch w-[156px]">
                   <button
                     type="button"
+                    disabled={restockingId === it.id}
                     onClick={() => void handleQuickRestock(it)}
-                    className="flex-1 bg-[#16A34A] text-white flex flex-col items-center justify-center gap-1 text-[11px] font-semibold cursor-pointer"
+                    className="flex-1 bg-[#16A34A] text-white flex flex-col items-center justify-center gap-1 text-[11px] font-semibold cursor-pointer disabled:opacity-60"
                   >
-                    <RefreshCw className="w-4 h-4" />
-                    <span>+Restock</span>
+                    <RefreshCw className={`w-4 h-4 ${restockingId === it.id ? 'animate-spin' : ''}`} />
+                    <span>{restockingId === it.id ? '…' : '+Restock'}</span>
                   </button>
                   <button
                     type="button"

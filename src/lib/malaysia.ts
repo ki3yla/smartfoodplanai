@@ -20,12 +20,12 @@ export const MALAYSIA_CITIES = [
   'Kota Kinabalu',
 ];
 
-export const HERO_IMAGE_URL = '/src/assets/images/hero_nasi_lemak_1798474074167.jpg';
+export const HERO_IMAGE_URL = '/images/hero_nasi_lemak.jpg';
 
 export const MENU_IMAGES = {
-  nasiLemak: '/src/assets/images/menu_nasi_lemak_1798474074168.jpg',
-  nasiAyam: '/src/assets/images/menu_nasi_ayam_1798474074395.jpg',
-  karipap: '/src/assets/images/menu_karipap_1798474076256.jpg',
+  nasiLemak: '/images/menu_nasi_lemak.jpg',
+  nasiAyam: '/images/menu_nasi_ayam.jpg',
+  karipap: '/images/menu_karipap.jpg',
 };
 
 export function formatRM(value: number): string {
@@ -43,7 +43,7 @@ export function offsetDateISO(daysAgo: number): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kuala_Lumpur' }).format(d);
 }
 
-export function formatShortDate(dateStr: string, lang: 'ms' | 'en' = 'ms'): string {
+export function formatShortDate(dateStr: string, lang: 'ms' | 'en' = 'en'): string {
   if (!dateStr) return '—';
   const [y, m, d] = dateStr.split('-');
   if (!y || !m || !d) return dateStr;
@@ -70,7 +70,7 @@ export function calcMarginPct(sellingPrice: number, costPerServing: number): num
 export function buildWhatsappRestockMessage(
   shopName: string,
   items: InventoryItem[],
-  lang: 'ms' | 'en' = 'ms',
+  lang: 'ms' | 'en' = 'en',
 ): string {
   const lowItems = items.filter((it) => it.stockQty <= it.reorderLevel * 1.15);
   const targets = lowItems.length > 0 ? lowItems : items.slice(0, 5);
@@ -126,4 +126,30 @@ export function summarizeStockForAi(items: InventoryItem[]): string {
 export function sanitizeId(prefix: string): string {
   const rand = Math.random().toString(36).slice(2, 9);
   return `${prefix}_${Date.now()}_${rand}`.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 120);
+}
+
+export async function copyTextToClipboard(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fallback below for restricted iframes / mobile webviews
+  }
+  try {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.left = '-9999px';
+    document.body.appendChild(textarea);
+    textarea.focus();
+    textarea.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(textarea);
+    return ok;
+  } catch {
+    return false;
+  }
 }

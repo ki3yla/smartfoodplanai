@@ -75,7 +75,10 @@ export default function App() {
 
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
+  const [emailVerified, setEmailVerified] = useState(false);
   const [signingIn, setSigningIn] = useState(false);
+  const [checkingVerification, setCheckingVerification] = useState(false);
+  const [resendingVerification, setResendingVerification] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
 
@@ -88,6 +91,7 @@ export default function App() {
   const [forecasts, setForecasts] = useState<AiForecast[]>([]);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [dataLoading, setDataLoading] = useState(false);
+  const [workspaceError, setWorkspaceError] = useState(false);
   const [seeding, setSeeding] = useState(false);
 
   const [weather, setWeather] = useState<WeatherInfo | null>(null);
@@ -100,6 +104,7 @@ export default function App() {
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (nextUser) => {
       setUser(nextUser);
+      setEmailVerified(Boolean(nextUser?.emailVerified));
       setAuthReady(true);
       if (!nextUser) {
         setProfile(null);
@@ -109,6 +114,7 @@ export default function App() {
         setLogs([]);
         setForecasts([]);
         setChatMessages([]);
+        setActiveTab('ringkasan');
       }
     });
     return unsub;
@@ -116,6 +122,7 @@ export default function App() {
 
   const loadWorkspaceData = useCallback(async (uid: string) => {
     setDataLoading(true);
+    setWorkspaceError(false);
     try {
       const [userProf, mList, iList, lList, fList, cList] = await Promise.all([
         getUserProfile(uid),
@@ -131,6 +138,34 @@ export default function App() {
       setLogs(lList);
       setForecasts(fList);
       setChatMessages(cList);
+    } catch (error) {
+      // Retry once with a freshly issued ID token in case email_verified claim was stale
+      if (auth.currentUser && auth.currentUser.uid === uid) {
+        try {
+          await auth.currentUser.getIdToken(true);
+          const [userProf, mList, iList, lList, fList, cList] = await Promise.all([
+            getUserProfile(uid),
+            listMenus(uid),
+            listInventory(uid),
+            listDailyLogs(uid),
+            listForecasts(uid),
+            listChatMessages(uid),
+          ]);
+          setProfile(userProf);
+          setMenus(mList);
+          setInventory(iList);
+          setLogs(lList);
+          setForecasts(fList);
+          setChatMessages(cList);
+          return;
+        } catch (retryErr) {
+          console.error('Failed to load workspace after token refresh:', retryErr);
+          setWorkspaceError(true);
+        }
+      } else {
+        console.error('Failed to load workspace:', error);
+        setWorkspaceError(true);
+      }
     } finally {
       setProfileLoaded(true);
       setDataLoading(false);
@@ -138,10 +173,10 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (authReady && user && user.emailVerified) {
+    if (authReady && user && emailVerified) {
       void loadWorkspaceData(user.uid);
     }
-  }, [authReady, user, loadWorkspaceData]);
+  }, [authReady, user, emailVerified, loadWorkspaceData]);
 
   const fetchWeather = useCallback(
     async (city: string, activeLang: 'ms' | 'en') => {
@@ -183,27 +218,69 @@ export default function App() {
   }, [profile?.locationCity, lang, fetchWeather]);
 
   function mapAuthError(error: unknown): string {
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error && typeof (error as { code?: unknown }).code === 'string'
+        ? (error as { code: string }).code
+        : '';
     const raw = error instanceof Error ? error.message : '';
-    if (raw.includes('popup-closed')) {
+    const combined = `${code} ${raw}`;
+
+    if (combined.includes('popup-closed-by-user') || combined.includes('popup-closed')) {
       return tr('Tingkap log masuk ditutup. Sila cuba lagi.', 'Sign-in window was closed. Please try again.');
     }
-    if (raw.includes('operation-not-allowed')) {
+    if (combined.includes('popup-blocked')) {
       return tr(
-        'Log masuk Emel/Kata Laluan belum diaktifkan di Firebase Console (Authentication > Sign-in method > Email/Password). Buat masa ini, sila tekan "Masuk dengan Google".',
-        'Email/Password sign-in is not yet enabled in Firebase Console (Authentication > Sign-in method > Email/Password). Please use "Continue with Google" for now.',
+        'Pop-up log masuk disekat oleh pelayar. Sila benarkan pop-up dan cuba lagi.',
+        'Sign-in pop-up was blocked by your browser. Please allow pop-ups and try again.',
       );
     }
-    if (raw.includes('invalid-credential') || raw.includes('wrong-password') || raw.includes('user-not-found')) {
+    if (combined.includes('operation-not-allowed') || combined.includes('PASSWORD_LOGIN_DISABLED')) {
+      return tr(
+        'Log masuk Emel/Kata Laluan belum diaktifkan di Firebase Console (Authentication → Sign-in method → Email/Password). Aktifkan dahulu untuk membenarkan pendaftaran & log masuk emel, atau gunakan "Continue with Google".',
+        'Email/Password sign-in is not enabled yet in Firebase Console (Authentication → Sign-in method → Email/Password). Please enable it there to allow email sign-up and sign-in, or use "Continue with Google".',
+      );
+    }
+    if (combined.includes('account-exists-with-different-credential')) {
+      return tr(
+        'Akaun dengan emel ini sudah wujud menggunakan kaedah log masuk lain (contohnya Google). Sila log masuk dengan Google.',
+        'An account with this email already exists using another sign-in method (such as Google). Please sign in with Google.',
+      );
+    }
+    if (combined.includes('email-already-in-use')) {
+      return tr(
+        'Emel ini sudah berdaftar. Sila tukar ke Log Masuk (Sign In) atau tekan "Lupa kata laluan?".',
+        'This email is already registered. Please switch to Sign In or use "Forgot password?".',
+      );
+    }
+    if (combined.includes('invalid-credential') || combined.includes('wrong-password') || combined.includes('user-not-found')) {
       return tr('Emel atau kata laluan tidak tepat.', 'Incorrect email or password.');
     }
-    if (raw.includes('email-already-in-use')) {
-      return tr('Emel ini sudah berdaftar. Sila Log Masuk.', 'This email is already registered. Please Sign In.');
+    if (combined.includes('missing-password')) {
+      return tr('Sila masukkan kata laluan anda.', 'Please enter your password.');
     }
-    if (raw.includes('weak-password')) {
+    if (combined.includes('weak-password')) {
       return tr('Kata laluan mestilah sekurang-kurangnya 6 aksara.', 'Password must be at least 6 characters.');
     }
-    if (raw.includes('invalid-email')) {
-      return tr('Format emel tidak sah.', 'Invalid email address.');
+    if (combined.includes('invalid-email')) {
+      return tr('Format emel tidak sah. Contoh: nama@domain.com', 'Invalid email address format. Example: name@domain.com');
+    }
+    if (combined.includes('too-many-requests')) {
+      return tr(
+        'Terlalu banyak percubaan dalam masa singkat. Sila tunggu sebentar dan cuba lagi.',
+        'Too many attempts in a short time. Please wait a moment and try again.',
+      );
+    }
+    if (combined.includes('user-disabled')) {
+      return tr(
+        'Akaun ini telah dinyahaktifkan. Sila hubungi pentadbir.',
+        'This account has been disabled. Please contact support.',
+      );
+    }
+    if (combined.includes('network-request-failed')) {
+      return tr(
+        'Ralat rangkaian. Sila semak sambungan internet anda dan cuba lagi.',
+        'Network error. Please check your internet connection and try again.',
+      );
     }
     return raw || tr('Gagal log masuk. Sila cuba lagi.', 'Sign-in failed. Please try again.');
   }
@@ -213,7 +290,9 @@ export default function App() {
     setAuthError(null);
     setAuthNotice(null);
     try {
-      await signInWithPopup(auth, googleProvider);
+      const cred = await signInWithPopup(auth, googleProvider);
+      setActiveTab('ringkasan');
+      setEmailVerified(Boolean(cred.user.emailVerified));
     } catch (error) {
       setAuthError(mapAuthError(error));
     } finally {
@@ -221,12 +300,30 @@ export default function App() {
     }
   }
 
+  function normalizeEmail(raw: string): string {
+    return raw.replace(/[\u200B-\u200D\uFEFF]/g, '').trim().toLowerCase();
+  }
+
   async function handleEmailSignIn(email: string, password: string) {
+    const cleanEmail = normalizeEmail(email);
     setSigningIn(true);
     setAuthError(null);
     setAuthNotice(null);
     try {
-      await signInWithEmailAndPassword(auth, email, password);
+      const cred = await signInWithEmailAndPassword(auth, cleanEmail, password);
+      setActiveTab('ringkasan');
+      if (cred.user.emailVerified) {
+        await cred.user.getIdToken(true);
+        setEmailVerified(true);
+      } else {
+        setEmailVerified(false);
+        setAuthNotice(
+          tr(
+            'Akaun ditemui, tetapi emel anda belum disahkan. Sila klik pautan pengesahan di peti masuk atau spam.',
+            'Account found, but your email is not verified yet. Please click the verification link in your inbox or spam folder.',
+          ),
+        );
+      }
     } catch (error) {
       setAuthError(mapAuthError(error));
     } finally {
@@ -235,21 +332,39 @@ export default function App() {
   }
 
   async function handleEmailSignUp(name: string, email: string, password: string) {
+    const cleanName = name.trim();
+    const cleanEmail = normalizeEmail(email);
     setSigningIn(true);
     setAuthError(null);
     setAuthNotice(null);
     try {
-      const cred = await createUserWithEmailAndPassword(auth, email, password);
-      if (name) {
-        await updateProfile(cred.user, { displayName: name });
+      const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
+      if (cleanName) {
+        try {
+          await updateProfile(cred.user, { displayName: cleanName });
+        } catch (profileErr) {
+          console.error('updateProfile error after sign-up:', profileErr);
+        }
       }
-      await sendEmailVerification(cred.user);
-      setAuthNotice(
-        tr(
-          'Akaun berjaya didaftarkan! Sila semak emel anda untuk pengesahan sebelum masuk.',
-          'Account created! Please check your email inbox to verify your address before entering.',
-        ),
-      );
+      setActiveTab('ringkasan');
+      setEmailVerified(Boolean(cred.user.emailVerified));
+      try {
+        await sendEmailVerification(cred.user);
+        setAuthNotice(
+          tr(
+            `Akaun berjaya didaftarkan! Pautan pengesahan telah dihantar ke ${cleanEmail}. Sila sahkan emel sebelum masuk ke Dashboard.`,
+            `Account created successfully! A verification link was sent to ${cleanEmail}. Please verify your email before entering the Dashboard.`,
+          ),
+        );
+      } catch (verifyErr) {
+        setAuthError(
+          tr(
+            'Akaun berjaya dicipta, tetapi emel pengesahan gagal dihantar buat sementara. Sila tekan "Hantar Semula Emel" di bawah.',
+            'Account created, but the verification email could not be sent right now. Please click "Resend Email" below.',
+          ),
+        );
+        console.error('sendEmailVerification error:', verifyErr);
+      }
     } catch (error) {
       setAuthError(mapAuthError(error));
     } finally {
@@ -258,7 +373,8 @@ export default function App() {
   }
 
   async function handleResetPassword(email: string) {
-    if (!email) {
+    const cleanEmail = normalizeEmail(email);
+    if (!cleanEmail) {
       setAuthError(
         tr('Sila masukkan emel anda dahulu untuk menetapkan semula kata laluan.', 'Please enter your email first to reset your password.'),
       );
@@ -268,11 +384,11 @@ export default function App() {
     setAuthError(null);
     setAuthNotice(null);
     try {
-      await sendPasswordResetEmail(auth, email);
+      await sendPasswordResetEmail(auth, cleanEmail);
       setAuthNotice(
         tr(
-          'Pautan tetapan semula kata laluan telah dihantar ke emel anda.',
-          'A password reset link has been sent to your email.',
+          `Pautan tetapan semula kata laluan telah dihantar ke ${cleanEmail}. Sila semak peti masuk atau spam.`,
+          `A password reset link has been sent to ${cleanEmail}. Please check your inbox or spam folder.`,
         ),
       );
     } catch (error) {
@@ -336,7 +452,7 @@ export default function App() {
     );
   }
 
-  if (!user.emailVerified) {
+  if (!emailVerified) {
     return (
       <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-6">
         <div className="max-w-md w-full bg-white border border-[#E2E8F0] rounded-2xl shadow-[0_24px_60px_-20px_rgba(28,25,23,0.18)] p-8 text-center space-y-5">
@@ -362,39 +478,86 @@ export default function App() {
           </div>
           <div className="space-y-2.5 pt-2">
             <button
+              type="button"
+              disabled={checkingVerification}
               onClick={async () => {
-                await user.reload();
-                if (auth.currentUser?.emailVerified) {
-                  setUser({ ...auth.currentUser } as User);
-                  void loadWorkspaceData(auth.currentUser.uid);
-                } else {
-                  setAuthNotice(
-                    tr('Emel masih belum disahkan. Sila semak peti masuk atau folder spam.', 'Email is not verified yet. Please check your inbox or spam folder.'),
-                  );
+                setCheckingVerification(true);
+                setAuthError(null);
+                setAuthNotice(null);
+                try {
+                  await user.reload();
+                  const refreshed = auth.currentUser;
+                  if (refreshed?.emailVerified) {
+                    await refreshed.getIdToken(true);
+                    setUser(refreshed);
+                    setEmailVerified(true);
+                    setActiveTab('ringkasan');
+                  } else {
+                    setAuthNotice(
+                      tr(
+                        'Emel masih belum disahkan. Sila semak peti masuk atau folder spam, kemudian cuba lagi.',
+                        'Email is not verified yet. Please check your inbox or spam folder, then try again.',
+                      ),
+                    );
+                  }
+                } catch (error) {
+                  setAuthError(mapAuthError(error));
+                } finally {
+                  setCheckingVerification(false);
                 }
               }}
-              className="w-full py-3 text-sm font-semibold text-white rounded-full bg-gradient-to-r from-[#16A34A] to-[#F97316] hover:opacity-95 transition-opacity cursor-pointer"
+              className="w-full py-3 text-sm font-semibold text-white rounded-full bg-gradient-to-r from-[#16A34A] to-[#F97316] hover:opacity-95 transition-opacity cursor-pointer disabled:opacity-60"
             >
-              {tr('Saya Sudah Sahkan — Teruskan', 'I’ve Verified — Continue')}
+              {checkingVerification
+                ? tr('Menyemak Pengesahan…', 'Checking Verification…')
+                : tr('Saya Sudah Sahkan — Teruskan', 'I’ve Verified — Continue')}
             </button>
             <button
+              type="button"
+              disabled={resendingVerification}
               onClick={async () => {
-                await sendEmailVerification(user);
-                setAuthNotice(tr('Emel pengesahan baharu telah dihantar.', 'New verification email sent.'));
+                setResendingVerification(true);
+                setAuthError(null);
+                setAuthNotice(null);
+                try {
+                  await sendEmailVerification(user);
+                  setAuthNotice(
+                    tr(
+                      `Emel pengesahan baharu telah dihantar ke ${user.email}.`,
+                      `A new verification email has been sent to ${user.email}.`,
+                    ),
+                  );
+                } catch (error) {
+                  setAuthError(mapAuthError(error));
+                } finally {
+                  setResendingVerification(false);
+                }
               }}
-              className="w-full py-2.5 text-sm font-medium text-slate-700 border border-[#E2E8F0] rounded-full hover:bg-slate-50 cursor-pointer"
+              className="w-full py-2.5 text-sm font-medium text-slate-700 border border-[#E2E8F0] rounded-full hover:bg-slate-50 cursor-pointer disabled:opacity-60"
             >
-              {tr('Hantar Semula Emel', 'Resend Email')}
+              {resendingVerification
+                ? tr('Menghantar…', 'Sending…')
+                : tr('Hantar Semula Emel', 'Resend Email')}
             </button>
             <button
-              onClick={() => void signOut(auth)}
+              type="button"
+              onClick={() => {
+                setAuthError(null);
+                setAuthNotice(null);
+                void signOut(auth);
+              }}
               className="w-full py-2 text-xs text-slate-500 hover:text-[#1C1917] cursor-pointer"
             >
               {tr('Log Keluar', 'Sign Out')}
             </button>
           </div>
+          {authError && (
+            <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2 leading-relaxed">
+              {authError}
+            </p>
+          )}
           {authNotice && (
-            <p className="text-xs text-[#15803D] bg-[#F0FDF4] border border-emerald-200 rounded-xl px-3 py-2">
+            <p className="text-xs text-[#15803D] bg-[#F0FDF4] border border-emerald-200 rounded-xl px-3 py-2 leading-relaxed">
               {authNotice}
             </p>
           )}
@@ -409,6 +572,43 @@ export default function App() {
         <p className="text-sm text-slate-600">
           {tr('Menyediakan ruang kerja kedai anda…', 'Preparing your shop workspace…')}
         </p>
+      </div>
+    );
+  }
+
+  if (workspaceError) {
+    return (
+      <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-6">
+        <div className="max-w-md w-full bg-white border border-[#E2E8F0] rounded-2xl p-8 text-center space-y-4">
+          <h2 className="text-lg font-bold text-[#1C1917]">
+            {tr('Sambungan Ruang Kerja Tergendala', 'Workspace Connection Issue')}
+          </h2>
+          <p className="text-sm text-slate-600 leading-relaxed">
+            {tr(
+              'Tidak dapat memuatkan data kedai anda buat masa ini. Sila cuba muat semula.',
+              'Unable to load your shop workspace right now. Please try again.',
+            )}
+          </p>
+          <div className="flex flex-col gap-2.5 pt-2">
+            <button
+              type="button"
+              onClick={() => void loadWorkspaceData(user.uid)}
+              className="w-full py-2.5 text-sm font-semibold text-white rounded-full bg-gradient-to-r from-[#16A34A] to-[#F97316] hover:opacity-95 cursor-pointer"
+            >
+              {tr('Cuba Semula', 'Try Again')}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setWorkspaceError(false);
+                void signOut(auth);
+              }}
+              className="w-full py-2 text-xs text-slate-500 hover:text-[#1C1917] cursor-pointer"
+            >
+              {tr('Log Keluar', 'Sign Out')}
+            </button>
+          </div>
+        </div>
       </div>
     );
   }

@@ -1,7 +1,7 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Send, Copy, Check, Trash2 } from 'lucide-react';
 import { useLanguage } from '../lib/i18n';
-import { formatRM, summarizeMenusForAi, summarizeStockForAi } from '../lib/malaysia';
+import { copyTextToClipboard, formatRM, summarizeMenusForAi, summarizeStockForAi } from '../lib/malaysia';
 import type {
   ChatMessage,
   DailyLog,
@@ -40,8 +40,13 @@ export function AiChatView({
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [lastFailedPrompt, setLastFailedPrompt] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages.length, sending]);
 
   const quickPrompts =
     lang === 'en'
@@ -58,15 +63,18 @@ export function AiChatView({
           'Kalau petang ni hujan, menu mana patut dikurangkan masak?',
         ];
 
-  async function askAi(text: string) {
-    const clean = text.trim();
+  async function askAi(text: string, skipSaveUser = false) {
+    const clean = text.trim().slice(0, 1500);
     if (!clean || sending) return;
 
-    setDraft('');
+    if (!skipSaveUser) setDraft('');
     setErrorMsg(null);
+    setLastFailedPrompt(null);
     setSending(true);
     try {
-      await onSendMessage('user', clean);
+      if (!skipSaveUser) {
+        await onSendMessage('user', clean);
+      }
 
       const totalRev = logs.reduce((s, l) => s + l.revenue, 0);
       const totalCost = logs.reduce((s, l) => s + l.totalCost, 0);
@@ -79,22 +87,35 @@ export function AiChatView({
         body: JSON.stringify({
           lang,
           message: clean,
-          history: messages.slice(-8).map((m) => ({ role: m.role, content: m.content })),
+          history: messages.slice(-8).map((m) => ({
+            role: m.role,
+            content: (m.content || '').slice(0, 4000),
+          })),
           context: {
-            shopName: profile.shopName,
-            locationCity: profile.locationCity,
-            weatherSummary: weather?.summary,
-            menusSummary: summarizeMenusForAi(menus),
-            stockSummary: summarizeStockForAi(inventory),
-            profitSummary: `Total sales: ${formatRM(totalRev)}, Cost: ${formatRM(totalCost)}, Net profit: ${formatRM(totalProfit)}, Total waste: ${totalWaste} units across ${logs.length} logs.`,
+            shopName: (profile.shopName || 'Smart FoodPlan Shop').slice(0, 100),
+            locationCity: (profile.locationCity || 'Malaysia').slice(0, 80),
+            weatherSummary: weather?.summary ? weather.summary.slice(0, 200) : undefined,
+            menusSummary: summarizeMenusForAi(menus).slice(0, 2500),
+            stockSummary: summarizeStockForAi(inventory).slice(0, 2500),
+            profitSummary: `Total sales: ${formatRM(totalRev)}, Cost: ${formatRM(totalCost)}, Net profit: ${formatRM(totalProfit)}, Total waste: ${totalWaste} units across ${logs.length} logs.`.slice(0, 2000),
           },
         }),
       });
-      const data = (await resp.json()) as {
-        reply?: string;
-        whatsappDraft?: string;
-        error?: string;
-      };
+      let data: { reply?: string; whatsappDraft?: string; error?: string } = {};
+      try {
+        data = (await resp.json()) as {
+          reply?: string;
+          whatsappDraft?: string;
+          error?: string;
+        };
+      } catch {
+        throw new Error(
+          tr(
+            'Pelayan AI menghantar respons tidak sah. Sila cuba lagi.',
+            'The AI server returned an unexpected response. Please try again.',
+          ),
+        );
+      }
       if (!resp.ok) {
         throw new Error(data.error || tr('Gagal menghubungi pembantu AI.', 'Unable to reach AI assistant.'));
       }
@@ -103,8 +124,8 @@ export function AiChatView({
         data.reply || tr('Maaf, tiada jawapan diterima.', 'Sorry, no reply was received.'),
         data.whatsappDraft || '',
       );
-      endRef.current?.scrollIntoView({ behavior: 'smooth' });
     } catch (error) {
+      setLastFailedPrompt(clean);
       setErrorMsg(error instanceof Error ? error.message : tr('Ralat sembang AI.', 'AI chat error.'));
     } finally {
       setSending(false);
@@ -117,9 +138,19 @@ export function AiChatView({
   }
 
   async function copyDraft(id: string, text: string) {
-    await navigator.clipboard.writeText(text);
-    setCopiedId(id);
-    window.setTimeout(() => setCopiedId(null), 2200);
+    setErrorMsg(null);
+    const copied = await copyTextToClipboard(text);
+    if (copied) {
+      setCopiedId(id);
+      window.setTimeout(() => setCopiedId(null), 2200);
+    } else {
+      setErrorMsg(
+        tr(
+          'Tidak dapat menyalin draf secara automatik. Sila pilih dan salin teks secara manual.',
+          'Could not copy automatically. Please select and copy the text manually.',
+        ),
+      );
+    }
   }
 
   return (
@@ -243,8 +274,18 @@ export function AiChatView({
         </div>
 
         {errorMsg && (
-          <div className="mx-5 mb-2 text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
-            {errorMsg}
+          <div className="mx-5 mb-2 flex items-center justify-between gap-3 text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
+            <span>{errorMsg}</span>
+            {lastFailedPrompt && (
+              <button
+                type="button"
+                disabled={sending}
+                onClick={() => void askAi(lastFailedPrompt, true)}
+                className="shrink-0 font-semibold underline hover:no-underline cursor-pointer disabled:opacity-50"
+              >
+                {tr('Cuba Lagi', 'Retry')}
+              </button>
+            )}
           </div>
         )}
 

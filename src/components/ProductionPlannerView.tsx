@@ -60,6 +60,7 @@ export function ProductionPlannerView({
   const [deductStock, setDeductStock] = useState(true);
   const [logSaving, setLogSaving] = useState(false);
   const [logNotice, setLogNotice] = useState<string | null>(null);
+  const [logError, setLogError] = useState<string | null>(null);
 
   const activeForecast = forecasts[0] || null;
   const selectedMenu = menus.find((m) => m.id === logMenuId) || menus[0];
@@ -104,12 +105,12 @@ export function ProductionPlannerView({
         const avgWaste =
           mLogs.length > 0 ? mLogs.reduce((s, l) => s + l.wasteQty, 0) / mLogs.length : 0;
         return {
-          id: m.id,
-          name: m.name,
-          sellingPrice: m.sellingPrice,
-          costPerServing: m.costPerServing,
-          avgSold,
-          avgWaste,
+          id: m.id.slice(0, 128),
+          name: m.name.trim().slice(0, 100),
+          sellingPrice: Math.max(0, Number(m.sellingPrice) || 0),
+          costPerServing: Math.max(0, Number(m.costPerServing) || 0),
+          avgSold: Math.max(0, Number(avgSold) || 0),
+          avgWaste: Math.max(0, Number(avgWaste) || 0),
         };
       });
 
@@ -119,20 +120,30 @@ export function ProductionPlannerView({
         body: JSON.stringify({
           lang,
           date: dateStr,
-          shopName: profile.shopName,
+          shopName: profile.shopName.slice(0, 100),
           businessType: profile.businessType,
-          locationCity: weather?.location || profile.locationCity,
-          weatherSummary,
-          calendarContext,
-          specialEvent: specialEvent.trim() || undefined,
+          locationCity: (weather?.location || profile.locationCity).slice(0, 80),
+          weatherSummary: weatherSummary.slice(0, 200),
+          calendarContext: calendarContext.slice(0, 200),
+          specialEvent: specialEvent.trim().slice(0, 160) || undefined,
           menus: menuHistory,
         }),
       });
-      const data = (await resp.json()) as {
+      let data: {
         summaryNote?: string;
         recommendations?: ForecastRecommendation[];
         error?: string;
-      };
+      } = {};
+      try {
+        data = (await resp.json()) as typeof data;
+      } catch {
+        throw new Error(
+          tr(
+            'Pelayan AI menghantar respons tidak sah. Sila cuba lagi.',
+            'The AI server returned an unexpected response. Please try again.',
+          ),
+        );
+      }
       if (!resp.ok) {
         throw new Error(data.error || tr('Gagal menjana ramalan.', 'Failed to generate forecast.'));
       }
@@ -162,6 +173,7 @@ export function ProductionPlannerView({
 
     setLogSaving(true);
     setLogNotice(null);
+    setLogError(null);
     try {
       const result = await onRecordLog({
         menu: selectedMenu,
@@ -182,9 +194,23 @@ export function ProductionPlannerView({
           : tr('Rekod jualan & lebihan harian berjaya disimpan.', 'Daily sales & leftover log saved.'),
       );
     } catch (error) {
-      setLogNotice(error instanceof Error ? error.message : tr('Gagal menyimpan rekod.', 'Failed to save log.'));
+      setLogError(error instanceof Error ? error.message : tr('Gagal menyimpan rekod.', 'Failed to save log.'));
     } finally {
       setLogSaving(false);
+    }
+  }
+
+  async function handleDeleteLog(id: string) {
+    setLogError(null);
+    setLogNotice(null);
+    try {
+      await onDeleteLog(id);
+    } catch (error) {
+      setLogError(
+        error instanceof Error
+          ? error.message
+          : tr('Gagal memadam rekod.', 'Failed to delete log.'),
+      );
     }
   }
 
@@ -437,7 +463,13 @@ export function ProductionPlannerView({
                 min="0"
                 required
                 value={wasteQty}
-                onChange={(e) => setWasteQty(e.target.value)}
+                onChange={(e) => {
+                  const c = Math.max(0, Number(cookedQty) || 0);
+                  const s = Math.max(0, Number(soldQty) || 0);
+                  const maxWaste = Math.max(0, c - s);
+                  const w = Math.max(0, Math.min(maxWaste, Number(e.target.value) || 0));
+                  setWasteQty(String(w));
+                }}
                 className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-[#E2E8F0] rounded-full focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20 focus:border-[#16A34A]"
               />
             </label>
@@ -467,8 +499,13 @@ export function ProductionPlannerView({
             {logSaving ? tr('Menyimpan…', 'Saving…') : tr('Simpan Rekod Harian', 'Save Daily Log')}
           </button>
 
+          {logError && (
+            <p role="alert" className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
+              {logError}
+            </p>
+          )}
           {logNotice && (
-            <p className="text-xs text-[#15803D] bg-[#F0FDF4] border border-emerald-200 rounded-xl px-3 py-2">
+            <p role="status" className="text-xs text-[#15803D] bg-[#F0FDF4] border border-emerald-200 rounded-xl px-3 py-2">
               {logNotice}
             </p>
           )}
@@ -510,7 +547,7 @@ export function ProductionPlannerView({
                       {formatRM(log.profit)}
                     </span>
                     <button
-                      onClick={() => void onDeleteLog(log.id)}
+                      onClick={() => void handleDeleteLog(log.id)}
                       className="p-1.5 text-slate-400 hover:text-red-600 cursor-pointer"
                       aria-label={tr('Padam rekod', 'Delete log')}
                     >
@@ -569,7 +606,7 @@ export function ProductionPlannerView({
                       </td>
                       <td className="px-2 py-2.5 text-center">
                         <button
-                          onClick={() => void onDeleteLog(log.id)}
+                          onClick={() => void handleDeleteLog(log.id)}
                           className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"
                           aria-label={tr('Padam rekod', 'Delete log')}
                         >
