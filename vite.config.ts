@@ -28,10 +28,19 @@ export default defineConfig(() => {
         },
       },
     ],
-    // Pre-bundle pre-installed React hook libraries at boot so lazy discovery
-    // with HMR disabled cannot split React across mismatched .vite/deps hashes.
+    // Pre-bundle pre-installed React hook & lazy-route libraries at boot so lazy
+    // discovery with HMR disabled cannot split React across mismatched .vite/deps hashes.
     optimizeDeps: {
-      include: ['react', 'react-dom', 'react-dom/client', 'lucide-react'],
+      include: [
+        'react',
+        'react-dom',
+        'react-dom/client',
+        'lucide-react',
+        'recharts',
+        'firebase/app',
+        'firebase/auth',
+        'firebase/firestore',
+      ],
     },
     resolve: {
       dedupe: ['react', 'react-dom'],
@@ -41,7 +50,7 @@ export default defineConfig(() => {
     },
     build: {
       // Firestore SDK alone is ~510 kB minified (~154 kB gzipped); all app chunks are < 100 kB.
-      chunkSizeWarningLimit: 550,
+      chunkSizeWarningLimit: 600,
       rolldownOptions: {
         output: {
           codeSplitting: {
@@ -52,14 +61,14 @@ export default defineConfig(() => {
                 priority: 30,
               },
               {
+                name: 'vendor-firebase',
+                test: /[\\/]node_modules[\\/](@firebase[\\/](app|auth|component|logger|util|webchannel-wrapper)|firebase[\\/](app|auth))[\\/]/,
+                priority: 28,
+              },
+              {
                 name: 'vendor-firestore',
                 test: /[\\/]node_modules[\\/](@firebase[\\/]firestore|firebase[\\/]firestore)[\\/]/,
                 priority: 25,
-              },
-              {
-                name: 'vendor-firebase',
-                test: /[\\/]node_modules[\\/](firebase|@firebase)[\\/]/,
-                priority: 20,
               },
               {
                 name: 'vendor-charts',
